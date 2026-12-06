@@ -1,0 +1,81 @@
+appliance,source_device,voltagerange,voltage,current,power,pf
+kettle,k10 prestige 1500w,V200,200.6,5.227,1030.5,0.982
+kettle,k10 prestige 1500w,V200,200.7,5.227,1031.4,0.982
+kettle,k10 prestige 1500w,V200,200.7,5.227,1031.4,0.982
+kettle,k10 prestige 1500w,V200,201.0,5.234,1033.9,0.982
+kettle,k10 prestige 1500w,V200,200.7,5.225,1030.8,0.982
+kettle,k10 prestige 1500w,V200,200.6,5.222,1029.6,0.982
+kettle,k10 prestige 1500w,V200,200.7,5.222,1030.2,0.982
+kettle,k10 prestige 1500w,V200,200.7,5.222,1030.4,0.982
+kettle,k10 prestige 1500w,V200,200.8,5.222,1030.7,0.982
+kettle,k10 prestige 1500w,V200,200.8,5.222,1030.5,0.982
+kettle,k10 prestige 1500w,V210,209.0,5.421,1113.9,0.982
+kettle,k10 prestige 1500w,V210,209.0,5.422,1114.2,0.982
+kettle,k10 prestige 1500w,V210,208.8,5.417,1112.2,0.982
+kettle,k10 prestige 1500w,V210,208.9,5.418,1112.8,0.982
+kettle,k10 prestige 1500w,V210,209.2,5.426,1116.2,0.982
+kettle,k10 prestige 1500w,V210,209.4,5.43,1117.8,0.982
+kettle,k10 prestige 1500w,V210,209.4,5.43,1117.9,0.982
+kettle,k10 prestige 1500w,V210,209.3,5.428,1116.9,0.982
+kettle,k10 prestige 1500w,V210,209.3,5.428,1116.9,0.982
+kettle,k10 prestige 1500w,V210,209.2,5.425,1116.0,0.982
+kettle,k10 prestige 1500w,V220,219.3,5.673,1223.8,0.983
+kettle,k10 prestige 1500w,V220,219.2,5.672,1223.5,0.983
+kettle,k10 prestige 1500w,V220,219.2,5.67,1222.6,0.983
+kettle,k10 prestige 1500w,V220,219.2,5.672,1223.3,0.983
+kettle,k10 prestige 1500w,V220,219.4,5.676,1225.1,0.983
+kettle,k10 prestige 1500w,V220,219.9,5.689,1230.8,0.983
+kettle,k10 prestige 1500w,V220,219.5,5.679,1226.8,0.983
+kettle,k10 prestige 1500w,V220,219.5,5.677,1225.8,0.983
+kettle,k10 prestige 1500w,V220,219.4,5.676,1225.3,0.983
+kettle,k10 prestige 1500w,V220,219.4,5.674,1224.3,0.983
+kettle,k10 prestige 1500w,V230,229.6,5.932,1340.7,0.983
+kettle,k10 prestige 1500w,V230,229.6,5.931,1340.2,0.983
+kettle,k10 prestige 1500w,V230,229.4,5.927,1338.6,0.983
+kettle,k10 prestige 1500w,V230,229.4,5.927,1338.6,0.983
+kettle,k10 prestige 1500w,V230,229.8,5.938,1342.6,0.983
+kettle,k10 prestige 1500w,V230,229.9,5.939,1343.6,0.983
+kettle,k10 prestige 1500w,V230,229.4,5.926,1337.7,0.983
+kettle,k10 prestige 1500w,V230,229.3,5.924,1336.9,0.983
+kettle,k10 prestige 1500w,V230,229.2,5.921,1335.4,0.983
+kettle,k10 prestige 1500w,V230,229.4,5.928,1338.2,0.983
+charger,l6 Acer Aspire v5531,V200,197.1,0.361,24.4,0.344
+charger,l6 Acer Aspire v5531,V200,195.1,0.364,24.4,0.344
+charger,l6 Acer Aspire v5531,V200,195.1,0.364,24.4,0.344
+charger,l6 Acer Aspire v5531,V200,194.9,0.366,24.2,0.34
+charger,l6 Acer Aspire v5531,V200,195.0,0.369,24.3,0.338
+charger,l6 Acer Aspire v5531,V200,195.0,0.369,24.3,0.338
+charger,l6 Acer Aspire v5531,V200,195.0,0.364,24.0,0.339
+charger,l6 Acer Aspire v5531,V200,195.0,0.364,24.0,0.339
+charger,l6 Acer Aspire v5531,V200,195.1,0.366,24.2,0.339
+charger,l6 Acer Aspire v5531,V200,195.2,0.362,23.9,0.338
+charger,l6 Acer Aspire v5531,V210,211.2,0.302,19.7,0.31
+charger,l6 Acer Aspire v5531,V210,211.2,0.308,19.9,0.305
+charger,l6 Acer Aspire v5531,V210,211.1,0.305,19.7,0.307
+charger,l6 Acer Aspire v5531,V210,211.1,0.305,19.7,0.307
+charger,l6 Acer Aspire v5531,V210,211.2,0.308,19.8,0.305
+charger,l6 Acer Aspire v5531,V210,211.1,0.309,20.0,0.306
+charger,l6 Acer Aspire v5531,V210,211.1,0.306,19.8,0.307
+charger,l6 Acer Aspire v5531,V210,210.8,0.302,19.8,0.312
+charger,l6 Acer Aspire v5531,V210,207.9,0.304,20.0,0.316
+charger,l6 Acer Aspire v5531,V210,208.1,0.303,19.8,0.313
+charger,l6 Acer Aspire v5531,V220,221.5,0.276,16.1,0.263
+charger,l6 Acer Aspire v5531,V220,221.4,0.421,26.8,0.288
+charger,l6 Acer Aspire v5531,V220,221.3,0.436,28.0,0.291
+charger,l6 Acer Aspire v5531,V220,221.5,0.436,28.0,0.291
+charger,l6 Acer Aspire v5531,V220,221.4,0.438,28.1,0.291
+charger,l6 Acer Aspire v5531,V220,221.3,0.472,30.7,0.294
+charger,l6 Acer Aspire v5531,V220,221.3,0.476,31.0,0.296
+charger,l6 Acer Aspire v5531,V220,221.4,0.454,29.3,0.292
+charger,l6 Acer Aspire v5531,V220,221.4,0.449,28.9,0.292
+charger,l6 Acer Aspire v5531,V220,221.5,0.435,27.8,0.289
+charger,l6 Acer Aspire v5531,V230,230.3,0.316,24.7,0.34
+charger,l6 Acer Aspire v5531,V230,230.3,0.318,24.9,0.339
+charger,l6 Acer Aspire v5531,V230,230.4,0.323,25.0,0.336
+charger,l6 Acer Aspire v5531,V230,230.3,0.308,23.6,0.332
+charger,l6 Acer Aspire v5531,V230,230.4,0.298,22.7,0.33
+charger,l6 Acer Aspire v5531,V230,230.4,0.308,23.1,0.327
+charger,l6 Acer Aspire v5531,V230,230.4,0.3,22.7,0.328
+charger,l6 Acer Aspire v5531,V230,230.4,0.302,22.9,0.329
+charger,l6 Acer Aspire v5531,V230,230.3,0.291,22.1,0.33
+charger,l6 Acer Aspire v5531,V230,230.3,0.335,25.6,0.332

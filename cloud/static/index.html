@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GridGuard Cloud — Appliance Power & ML Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #131c2e;
+      --border: #23304d;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { margin: 0; font-size: 1.25rem; }
+    .brand p { margin: 2px 0 0; font-size: 0.85rem; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    button.danger { border-color: #7f1d1d; color: #fecaca; }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+
+    .banner {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .banner.alert { border-left-color: var(--amber); }
+    .banner.error { border-left-color: var(--red); }
+    .banner.ok { border-left-color: var(--green); }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #1e293b;
+      color: var(--accent);
+      border: 1px solid var(--border);
+    }
+
+    .grid-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .card .value { font-size: 1.55rem; font-weight: 700; margin-top: 4px; }
+    .card .sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .chart-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .chart-card h3 { margin: 0 0 10px; font-size: 0.98rem; }
+    .chart-wrap { position: relative; height: 270px; }
+
+    .section-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 18px;
+      overflow-x: auto;
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .section-head h3 { margin: 0; font-size: 1rem; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    td.wrap { white-space: normal; max-width: 420px; }
+    .pill-pass { color: var(--green); font-weight: 600; }
+    .pill-fail { color: var(--red); font-weight: 600; }
+
+    @media (max-width: 520px) {
+      .charts { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>GridGuard Cloud Monitor</h1>
+      <p>Wi-Fi ESP32 + PZEM-004T 100A &bull; Voltage-Correction + LOF Anomaly Detector + EXAI Shapley Attribution</p>
+    </div>
+    <div class="controls">
+      <label for="applianceSelect" style="font-size:0.85rem;color:var(--muted);">Appliance Mode:</label>
+      <select id="applianceSelect" onchange="switchAppliance(this.value)">
+        <option value="auto">Auto Detect (ML)</option>
+        <option value="kettle">Electric Kettle</option>
+        <option value="charger">Laptop Charger</option>
+      </select>
+      <span id="detectedBadge" class="badge">Detected: —</span>
+      <button class="primary" onclick="runPerturbations()">Run Perturbation Suite</button>
+      <button onclick="seedDemo()">Re-seed Plugload Baseline</button>
+      <button onclick="window.location='/api/export.csv'">Export CSV</button>
+      <button class="danger" onclick="clearData()">Clear DB</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="explanationBanner" class="banner">
+      <div>
+        <span id="ruleBadge" class="badge">WAITING FOR TELEMETRY</span>
+        <div id="explanationText" style="margin-top:6px;font-size:0.95rem;">
+          Connect your ESP32 over Wi-Fi to <code>/api/ingest</code> or click <strong>Seed Demo Data</strong> to preview.
+        </div>
+      </div>
+      <div style="text-align:right;font-size:0.82rem;color:var(--muted);">
+        <div>Last Update: <span id="lastUpdate">—</span></div>
+        <div>ML State: <strong id="mlState">—</strong> (Score: <span id="mlScore">—</span>)</div>
+      </div>
+    </div>
+
+    <section class="grid-cards">
+      <div class="card">
+        <div class="label">Supply Voltage</div>
+        <div class="value" id="valVoltage">—</div>
+        <div class="sub" id="valFreq">Freq: —</div>
+      </div>
+      <div class="card">
+        <div class="label">Current</div>
+        <div class="value" id="valCurrent">—</div>
+        <div class="sub" id="valPf">PF: —</div>
+      </div>
+      <div class="card">
+        <div class="label">Raw Power</div>
+        <div class="value" id="valPower">—</div>
+        <div class="sub" id="valEnergy">Energy: —</div>
+      </div>
+      <div class="card">
+        <div class="label">Corrected Power</div>
+        <div class="value" id="valCorrPower">—</div>
+        <div class="sub" id="valModel">Model P0: —</div>
+      </div>
+      <div class="card">
+        <div class="label">Residual (Corr)</div>
+        <div class="value" id="valResidual">—</div>
+        <div class="sub" id="valCounts">Samples: 0</div>
+      </div>
+      <div class="card">
+        <div class="label">Anomalies Detected</div>
+        <div class="value" id="valAnomalies" style="color:var(--red);">0</div>
+        <div class="sub" id="valSuppressed">Voltage false-alerts prevented: 0</div>
+      </div>
+    </section>
+
+    <section class="charts">
+      <div class="chart-card">
+        <h3>Raw Power vs. Voltage-Corrected Power (W) <span style="font-size:0.75rem;color:var(--red);">&bull; Red = Anomaly</span></h3>
+        <div class="chart-wrap"><canvas id="powerChart"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>Supply Voltage (V) &amp; Current (A)</h3>
+        <div class="chart-wrap"><canvas id="viChart"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>EXAI Shapley Feature Attribution (&phi; on Latest Sample)</h3>
+        <div class="chart-wrap"><canvas id="xaiChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="section-card">
+      <div class="section-head">
+        <h3>Live EXAI Anomaly Detection &amp; Safe Demo Fault Injector</h3>
+        <span class="badge">LOF Novelty + Exact Shapley &phi;</span>
+      </div>
+      <div class="controls" style="margin-bottom:12px;">
+        <button onclick="injectFault('voltage_swell_normal')" style="border-color:#34d399;color:#a7f3d0;">Test Voltage Swell 253V (Normal)</button>
+        <button onclick="injectFault('power_surge_15')" style="border-color:#f87171;color:#fecaca;">Inject +15% Power Surge</button>
+        <button onclick="injectFault('power_drop_15')" style="border-color:#fbbf24;color:#fde68a;">Inject -15% Power Drop</button>
+        <button onclick="injectFault('pf_degradation')" style="border-color:#f87171;color:#fecaca;">Inject PF Fault (EXAI Shapley)</button>
+        <button onclick="injectFault('charger_idle_5w')" style="border-color:#fbbf24;color:#fde68a;">Inject +5W Charger Idle</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Appliance</th>
+            <th>V / Raw P / Corr P</th>
+            <th>ML Score</th>
+            <th>Triggered Anomaly Rule &amp; Explanation</th>
+          </tr>
+        </thead>
+        <tbody id="anomaliesBody">
+          <tr><td colspan="5" style="color:var(--muted);">No anomalies detected yet.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <div class="section-head">
+        <h3>Software Perturbation Evaluation (Raw vs. Voltage-Corrected + EXAI)</h3>
+        <span id="pertSource" class="badge">Click "Run Perturbation Suite"</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Test Case</th>
+            <th>Appliance</th>
+            <th>Mean |Raw Res|</th>
+            <th>Mean |Corr Res|</th>
+            <th>Raw Alerts</th>
+            <th>Corr Alerts</th>
+            <th>False Alerts (Raw / Corr)</th>
+            <th>EXAI Match</th>
+          </tr>
+        </thead>
+        <tbody id="pertBody">
+          <tr><td colspan="8" style="color:var(--muted);">No evaluation run yet.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <div class="section-head">
+        <h3>Recent Readings &amp; Node Events</h3>
+        <span id="eventCount" class="badge">0 events</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Appliance</th>
+            <th>V / A</th>
+            <th>Raw P / Corr P</th>
+            <th>ML Label (Score)</th>
+            <th>Rule &amp; Explanation</th>
+          </tr>
+        </thead>
+        <tbody id="readingsBody">
+          <tr><td colspan="6" style="color:var(--muted);">No readings recorded yet.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    let powerChart, viChart, xaiChart;
+
+    function initCharts() {
+      const commonOpts = {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { labels: { color: '#cbd5e1' } } },
+        scales: {
+          x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+          y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }
+        }
+      };
+
+      powerChart = new Chart(document.getElementById('powerChart'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Raw Power (W)', data: [], borderColor: '#fbbf24', backgroundColor: 'rgba(251,191,36,0.12)', tension: 0.2 },
+            { label: 'Corrected Power (W)', data: [], borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.12)', tension: 0.2 }
+          ]
+        },
+        options: commonOpts
+      });
+
+      viChart = new Chart(document.getElementById('viChart'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Voltage (V)', data: [], borderColor: '#34d399', yAxisID: 'y', tension: 0.2 },
+            { label: 'Current (A)', data: [], borderColor: '#f87171', yAxisID: 'y1', tension: 0.2 }
+          ]
+        },
+        options: {
+          ...commonOpts,
+          scales: {
+            x: commonOpts.scales.x,
+            y: { position: 'left', ticks: { color: '#34d399' }, grid: { color: '#1e293b' } },
+            y1: { position: 'right', ticks: { color: '#f87171' }, grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+
+      xaiChart = new Chart(document.getElementById('xaiChart'), {
+        type: 'bar',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Shapley Contribution (φ)', data: [], backgroundColor: [] }
+          ]
+        },
+        options: {
+          ...commonOpts,
+          indexAxis: 'y',
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } },
+            y: { ticks: { color: '#e2e8f0' }, grid: { color: '#1e293b' } }
+          }
+        }
+      });
+    }
+
+    function shortTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      return isNaN(d) ? iso : d.toLocaleTimeString();
+    }
+
+    async function refreshDashboard() {
+      try {
+        const res = await fetch('/api/dashboard?limit=80');
+        const data = await res.json();
+
+        document.getElementById('applianceSelect').value = data.active_appliance;
+        document.getElementById('detectedBadge').textContent = `Detected: ${data.target_appliance}`;
+        document.getElementById('valCounts').textContent =
+          `Kettle: ${data.counts.kettle_valid} | Charger: ${data.counts.charger_valid}`;
+        document.getElementById('eventCount').textContent = `${data.counts.events} event(s)`;
+
+        const m = data.models[data.target_appliance] || data.models.charger;
+        document.getElementById('valModel').textContent =
+          `${data.target_appliance} P0: ${m.p0} W, k=${m.k} (${m.fitted ? 'fitted' : 'prior'})`;
+        document.getElementById('valAnomalies').textContent = data.counts.anomalies ?? 0;
+        document.getElementById('valSuppressed').textContent =
+          `Voltage false-alerts prevented: ${data.counts.suppressed_voltage_swings ?? 0}`;
+
+        const latest = data.latest;
+        if (latest) {
+          document.getElementById('lastUpdate').textContent = shortTime(latest.ts_utc);
+          document.getElementById('mlState').textContent =
+            latest.ml_label + (latest.is_anomaly ? ' [ANOMALY]' : '');
+          document.getElementById('mlScore').textContent =
+            latest.ml_score !== null && latest.ml_score !== undefined ? Number(latest.ml_score).toFixed(2) : '—';
+
+          document.getElementById('ruleBadge').textContent = latest.rule_id || 'INFO';
+          document.getElementById('explanationText').textContent = latest.explanation || '—';
+
+          const banner = document.getElementById('explanationBanner');
+          banner.className = 'banner';
+          if (!latest.ok) banner.classList.add('error');
+          else if (latest.is_anomaly) banner.classList.add('alert');
+          else banner.classList.add('ok');
+
+          if (latest.ok) {
+            document.getElementById('valVoltage').textContent = `${Number(latest.voltage).toFixed(1)} V`;
+            document.getElementById('valFreq').textContent = `Freq: ${Number(latest.frequency || 0).toFixed(1)} Hz`;
+            document.getElementById('valCurrent').textContent = `${Number(latest.current).toFixed(3)} A`;
+            document.getElementById('valPf').textContent = `PF: ${Number(latest.pf || 0).toFixed(2)}`;
+            document.getElementById('valPower').textContent = `${Number(latest.power).toFixed(1)} W`;
+            document.getElementById('valEnergy').textContent = `Energy: ${Number(latest.energy || 0).toFixed(3)} kWh`;
+            document.getElementById('valCorrPower').textContent = `${Number(latest.corrected_power).toFixed(1)} W`;
+            const resVal = Number(latest.residual || 0);
+            document.getElementById('valResidual').textContent = `${resVal >= 0 ? '+' : ''}${resVal.toFixed(1)} W`;
+          }
+
+          const attrs = latest.xai_attributions || [];
+          xaiChart.data.labels = attrs.map(a => `${a.label} (${a.share_pct}%)`);
+          xaiChart.data.datasets[0].data = attrs.map(a => a.phi);
+          xaiChart.data.datasets[0].backgroundColor = attrs.map(a => (a.phi >= 0 ? '#f87171' : '#34d399'));
+          xaiChart.update();
+        }
+
+        const valid = data.readings.filter(r => r.ok);
+        const labels = valid.map(r => shortTime(r.ts_utc));
+        powerChart.data.labels = labels;
+        powerChart.data.datasets[0].data = valid.map(r => r.power);
+        powerChart.data.datasets[1].data = valid.map(r => r.corrected_power);
+        powerChart.data.datasets[1].pointRadius = valid.map(r => (r.is_anomaly ? 6 : 2));
+        powerChart.data.datasets[1].pointBackgroundColor = valid.map(r => (r.is_anomaly ? '#f87171' : '#38bdf8'));
+        powerChart.update();
+
+        const anomBody = document.getElementById('anomaliesBody');
+        const anoms = data.anomalies || [];
+        if (anoms.length === 0) {
+          anomBody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No anomalies detected yet.</td></tr>';
+        } else {
+          anomBody.innerHTML = anoms.map(a => `
+            <tr>
+              <td>${shortTime(a.ts_utc)}</td>
+              <td>${a.appliance}</td>
+              <td>${a.ok ? `${Number(a.voltage).toFixed(1)}V / ${Number(a.power).toFixed(1)}W / ${Number(a.corrected_power).toFixed(1)}W` : 'NaN (Offline)'}</td>
+              <td>${a.ml_score !== null ? Number(a.ml_score).toFixed(2) : '—'}</td>
+              <td class="wrap"><span class="badge" style="color:#fecaca;border-color:#7f1d1d;">${a.rule_id}</span> ${a.explanation}</td>
+            </tr>
+          `).join('');
+        }
+
+        viChart.data.labels = labels;
+        viChart.data.datasets[0].data = valid.map(r => r.voltage);
+        viChart.data.datasets[1].data = valid.map(r => r.current);
+        viChart.update();
+
+        const tbody = document.getElementById('readingsBody');
+        const recent = [...data.readings].reverse().slice(0, 15);
+        if (recent.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No readings recorded yet.</td></tr>';
+        } else {
+          tbody.innerHTML = recent.map(r => `
+            <tr>
+              <td>${shortTime(r.ts_utc)}</td>
+              <td>${r.appliance}</td>
+              <td>${r.ok ? `${Number(r.voltage).toFixed(1)}V / ${Number(r.current).toFixed(3)}A` : 'NaN'}</td>
+              <td>${r.ok ? `${Number(r.power).toFixed(1)}W / ${Number(r.corrected_power).toFixed(1)}W` : 'ERROR'}</td>
+              <td>${r.ml_label || '—'} (${r.ml_score !== null ? Number(r.ml_score).toFixed(2) : '—'})</td>
+              <td class="wrap"><span class="badge">${r.rule_id || ''}</span> ${r.explanation || ''}</td>
+            </tr>
+          `).join('');
+        }
+      } catch (err) {
+        console.error('Dashboard refresh error:', err);
+      }
+    }
+
+    async function switchAppliance(val) {
+      await fetch('/api/appliance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appliance: val })
+      });
+      await refreshDashboard();
+    }
+
+    async function runPerturbations() {
+      const res = await fetch('/api/perturbations');
+      const data = await res.json();
+      document.getElementById('pertSource').textContent =
+        `Kettle: ${data.data_source.kettle} | Charger: ${data.data_source.charger}`;
+      const body = document.getElementById('pertBody');
+      body.innerHTML = data.cases.map(c => `
+        <tr>
+          <td><strong>${c.case_id}</strong><br><span style="color:var(--muted);font-size:0.76rem;">${c.description}</span></td>
+          <td>${c.appliance}</td>
+          <td>${c.mean_abs_raw_residual_w} W</td>
+          <td>${c.mean_abs_corrected_residual_w} W</td>
+          <td>${c.raw_alerts}</td>
+          <td>${c.corrected_alerts}</td>
+          <td>${c.raw_false_alerts} / ${c.corrected_false_alerts}</td>
+          <td class="${c.rule_consistent ? 'pill-pass' : 'pill-fail'}">${c.rule_consistent ? 'PASS' : 'FAIL'} (${c.observed_rule})</td>
+        </tr>
+      `).join('');
+    }
+
+    async function seedDemo() {
+      await fetch('/api/simulate', { method: 'POST' });
+      await refreshDashboard();
+      await runPerturbations();
+    }
+
+    async function injectFault(faultType) {
+      await fetch('/api/inject_fault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fault_type: faultType })
+      });
+      await refreshDashboard();
+    }
+
+    async function clearData() {
+      await fetch('/api/clear', { method: 'POST' });
+      await refreshDashboard();
+    }
+
+    initCharts();
+    refreshDashboard();
+    setInterval(refreshDashboard, 2500);
+  </script>
+</body>
+</html>
