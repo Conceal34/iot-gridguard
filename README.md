@@ -4,7 +4,6 @@ Appliance-level power monitor using **ESP32 + PZEM-004T-100A (v4.0)** with Wi-Fi
 
 ## Repository Structure
 
-- [`src/main.cpp`](src/main.cpp) & [`platformio.ini`](platformio.ini) — Original PlatformIO PZEM test firmware.
 - [`arduino/iot-gridguard-arduino/`](arduino/iot-gridguard-arduino/iot-gridguard-arduino.ino) — Converted **Arduino IDE** ESP32 sketch streaming telemetry over Wi-Fi (`POST /api/ingest`) with PZEM-004T-100A (v4.0) support.
 - [`cloud/`](cloud/app.py) — **FastAPI** cloud backend + **Chart.js** dashboard:
   - Pre-seeds normal Kettle (`k10 prestige 1500w`) and Laptop/Charger (`l6 Acer Aspire v5531`) baselines on startup from [`Raghuna/Plugload-dataset`](https://github.com/Raghuna/Plugload-dataset) (cached in `cloud/data/plugload_seed.csv`).
