@@ -1,0 +1,14 @@
+timestamp_utc,device_id,seq,uptime_ms,ok,event,voltage,current,power,energy,frequency,power_factor,data_quality,validation_notes,source_mode
+2026-12-06T18:34:47.107552+00:00,unknown-device,,,false,malformed_serial_line,,,,,,,MALFORMED,Unrecognized non-JSON line,serial
+2026-12-06T18:35:18.539060+00:00,gridguard-node-1,1,15774,true,,247.3,0.18,29.2,0.056,50.0,0.66,VALID,,serial
+2026-12-06T18:35:34.274001+00:00,gridguard-node-1,2,31492,true,,247.0,0.178,29.1,0.056,50.0,0.66,VALID,,serial
+2026-12-06T19:05:53.548429+00:00,gridguard-node-1,1,1105,true,,246.9,0.123,20.2,0.069,50.0,0.67,VALID,,serial
+2026-12-06T19:05:54.539256+00:00,gridguard-node-1,2,2110,true,,246.9,0.123,20.2,0.069,50.0,0.67,VALID,,serial
+2026-12-06T19:05:55.550853+00:00,gridguard-node-1,3,3121,true,,246.8,0.123,20.3,0.069,50.0,0.67,VALID,,serial
+2026-12-06T19:05:56.563252+00:00,unknown-device,,,false,malformed_serial_line,,,,,,,MALFORMED,Unrecognized non-JSON line,serial
+2026-12-06T19:05:57.574060+00:00,gridguard-node-1,5,5144,true,,246.7,0.123,20.2,0.069,50.0,0.67,VALID,seq_gap:3->5,serial
+2026-12-06T19:06:24.367824+00:00,gridguard-node-1,1,1005,true,,246.4,0.122,20.0,0.07,50.0,0.67,VALID,,serial
+2026-12-06T19:06:25.378964+00:00,gridguard-node-1,2,2020,true,,246.4,0.121,20.1,0.07,50.0,0.67,VALID,,serial
+2026-12-06T19:06:26.401070+00:00,gridguard-node-1,3,3031,true,,246.4,0.121,20.0,0.07,50.0,0.67,VALID,,serial
+2026-12-06T19:06:27.392220+00:00,gridguard-node-1,4,4033,true,,246.5,0.121,20.0,0.07,50.0,0.67,VALID,,serial
+2026-12-06T19:06:28.403847+00:00,gridguard-node-1,5,5044,true,,246.4,0.121,20.0,0.07,50.0,0.67,VALID,,serial

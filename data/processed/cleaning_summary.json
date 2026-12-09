@@ -1,0 +1,23 @@
+{
+  "raw_rows": 13,
+  "duplicates_removed": 0,
+  "invalid_timestamp_rows": 0,
+  "valid_rows": 11,
+  "sensor_error_rows": 0,
+  "invalid_or_out_of_range_rows": 2,
+  "missing_counts": {
+    "voltage": 2,
+    "current": 2,
+    "power": 2,
+    "energy": 2,
+    "frequency": 2,
+    "power_factor": 2
+  },
+  "outlier_counts": {
+    "voltage": 0,
+    "current": 2,
+    "power": 2,
+    "frequency": 0
+  },
+  "output_rows": 13
+}

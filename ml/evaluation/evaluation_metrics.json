@@ -1,0 +1,35 @@
+{
+  "model_version": "iforest-live-v1",
+  "experimental": false,
+  "train_samples": 423,
+  "test_samples": 182,
+  "labeled_anomalies_in_test": 0,
+  "precision": null,
+  "recall": null,
+  "f1_score": null,
+  "false_positive_rate": 0.044,
+  "mean_detection_latency_s": null,
+  "confusion_matrix": null,
+  "notes": "No ground-truth event_label values exist in test split; precision/recall/F1 omitted rather than fabricating synthetic labels.",
+  "training_details": {
+    "source_csv": "E:\\work\\iot_project\\iot-gridguard\\data\\processed\\gridguard_live_features.csv",
+    "artifact_path": "E:\\work\\iot_project\\iot-gridguard\\ml\\models\\artifacts\\isolation_forest_latest.joblib",
+    "feature_columns": [
+      "voltage",
+      "current",
+      "power",
+      "frequency",
+      "power_factor",
+      "w10s_voltage_std",
+      "w10s_power_mean",
+      "w10s_power_std",
+      "w10s_voltage_roc",
+      "w10s_power_roc"
+    ],
+    "hyperparameters": {
+      "n_estimators": 100,
+      "contamination": 0.01,
+      "random_state": 42
+    }
+  }
+}

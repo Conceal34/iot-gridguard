@@ -1,0 +1,15 @@
+.git/
+.venv/
+gateway/.venv/
+**/__pycache__/
+.pytest_cache/
+data/
+cloud/
+docs/
+frontend/dist-apk/
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+*.db
+*.sqlite
+*.log

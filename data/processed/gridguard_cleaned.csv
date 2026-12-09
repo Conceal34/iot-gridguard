@@ -1,0 +1,14 @@
+timestamp,device_id,voltage,current,power,energy,frequency,power_factor,data_quality,event_label,timestamp_utc,seq,uptime_ms,ok,event,validation_notes,source_mode,outlier_flags
+2026-12-06T18:35:18.539060Z,gridguard-node-1,247.3,0.18,29.2,0.056,50.0,0.66,VALID,,2026-12-06T18:35:18.539060+00:00,1.0,15774.0,True,,,serial,current_iqr;power_iqr
+2026-12-06T18:35:34.274001Z,gridguard-node-1,247.0,0.178,29.1,0.056,50.0,0.66,VALID,,2026-12-06T18:35:34.274001+00:00,2.0,31492.0,True,,,serial,current_iqr;power_iqr
+2026-12-06T19:05:53.548429Z,gridguard-node-1,246.9,0.123,20.2,0.069,50.0,0.67,VALID,,2026-12-06T19:05:53.548429+00:00,1.0,1105.0,True,,,serial,
+2026-12-06T19:05:54.539256Z,gridguard-node-1,246.9,0.123,20.2,0.069,50.0,0.67,VALID,,2026-12-06T19:05:54.539256+00:00,2.0,2110.0,True,,,serial,
+2026-12-06T19:05:55.550853Z,gridguard-node-1,246.8,0.123,20.3,0.069,50.0,0.67,VALID,,2026-12-06T19:05:55.550853+00:00,3.0,3121.0,True,,,serial,
+2026-12-06T19:05:57.574060Z,gridguard-node-1,246.7,0.123,20.2,0.069,50.0,0.67,VALID,,2026-12-06T19:05:57.574060+00:00,5.0,5144.0,True,,seq_gap:3->5,serial,
+2026-12-06T19:06:24.367824Z,gridguard-node-1,246.4,0.122,20.0,0.07,50.0,0.67,VALID,,2026-12-06T19:06:24.367824+00:00,1.0,1005.0,True,,,serial,
+2026-12-06T19:06:25.378964Z,gridguard-node-1,246.4,0.121,20.1,0.07,50.0,0.67,VALID,,2026-12-06T19:06:25.378964+00:00,2.0,2020.0,True,,,serial,
+2026-12-06T19:06:26.401070Z,gridguard-node-1,246.4,0.121,20.0,0.07,50.0,0.67,VALID,,2026-12-06T19:06:26.401070+00:00,3.0,3031.0,True,,,serial,
+2026-12-06T19:06:27.392220Z,gridguard-node-1,246.5,0.121,20.0,0.07,50.0,0.67,VALID,,2026-12-06T19:06:27.392220+00:00,4.0,4033.0,True,,,serial,
+2026-12-06T19:06:28.403847Z,gridguard-node-1,246.4,0.121,20.0,0.07,50.0,0.67,VALID,,2026-12-06T19:06:28.403847+00:00,5.0,5044.0,True,,,serial,
+2026-12-06T18:34:47.107552Z,unknown-device,,,,,,,MALFORMED,,2026-12-06T18:34:47.107552+00:00,,,False,malformed_serial_line,Unrecognized non-JSON line,serial,
+2026-12-06T19:05:56.563252Z,unknown-device,,,,,,,MALFORMED,,2026-12-06T19:05:56.563252+00:00,,,False,malformed_serial_line,Unrecognized non-JSON line,serial,

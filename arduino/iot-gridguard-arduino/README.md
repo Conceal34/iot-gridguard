@@ -4,13 +4,15 @@ Converted from the PlatformIO project at `https://github.com/Conceal34/iot-gridg
 
 ## Files
 
-- `iot-gridguard-arduino.ino` — Arduino IDE sketch converted from `src/main.cpp` and extended with Wi-Fi HTTP/HTTPS JSON streaming (`POST /api/ingest`) to `D:\iot-gridguard-cloud`.
+- `iot-gridguard-arduino.ino` — Arduino IDE sketch streaming 5-reading PZEM batches over Wi-Fi (`POST /api/v1/readings/batch`).
+- `secrets.h.example` — Template for `secrets.h` (copy to `secrets.h`, which is git-ignored).
 
 ## Wi-Fi & Cloud Setup
 
-1. Open `iot-gridguard-arduino.ino` and update the configuration block at the top:
-   - `WIFI_SSID` and `WIFI_PASSWORD` (ESP32 requires **2.4 GHz** Wi-Fi).
-   - `SERVER_URL`: set to your cloud URL (e.g. `https://your-app.onrender.com/api/ingest`) or your PC's local Wi-Fi IP (`http://<PC_IP>:8000/api/ingest`) when testing locally with `D:\iot-gridguard-cloud`.
+1. Copy `secrets.h.example` to `secrets.h` in this folder and set:
+   - `GRIDGUARD_WIFI_SSID` and `GRIDGUARD_WIFI_PASSWORD` (ESP32 requires **2.4 GHz** Wi-Fi).
+   - `GRIDGUARD_SERVER_URL`: set to your cloud URL (e.g. `https://your-domain.com/api/v1/readings/batch`) or your PC's local Wi-Fi IP (`http://<PC_IP>:8000/api/v1/readings/batch`).
+   - `GRIDGUARD_API_KEY`: matching `GRIDGUARD_API_KEY` on the backend (or `""` if disabled).
 2. Note: Once flashed, the ESP32 can run on any 5V USB power source without needing a laptop USB serial connection.
 
 ## Arduino IDE Setup

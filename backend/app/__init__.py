@@ -1,0 +1,1 @@
+"""GridGuard FastAPI application package."""
