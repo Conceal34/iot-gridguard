@@ -364,3 +364,29 @@ def test_security_hardening_reboot_dedup_and_out_of_range_batch(
         rate_limiter.reset()
         assert client.post("/api/v1/ml/reload", headers=headers).status_code == 200
         assert client.get("/api/v1/ml/predictions/recent?device_id=node-reboot", headers=headers).status_code == 200
+
+
+def test_load_plug_in_plug_out_and_type_change_logged_as_incidents(api_client: TestClient) -> None:
+    batch = {
+        "device_id": "node-load-events",
+        "sent_uptime_ms": 10000,
+        "readings": [
+            {"seq": 1, "uptime_ms": 2000, "ok": True, "voltage": 245.0, "current": 0.0, "power": 0.0, "frequency": 50.0, "pf": 0.0},
+            {"seq": 2, "uptime_ms": 4000, "ok": True, "voltage": 245.0, "current": 0.233, "power": 36.5, "frequency": 50.0, "pf": 0.64},
+            {"seq": 3, "uptime_ms": 6000, "ok": True, "voltage": 237.6, "current": 3.98, "power": 948.0, "frequency": 50.0, "pf": 1.0},
+            {"seq": 4, "uptime_ms": 8000, "ok": True, "voltage": 246.0, "current": 0.0, "power": 0.0, "frequency": 50.0, "pf": 0.0},
+        ],
+    }
+    res = api_client.post("/api/v1/readings/batch", json=batch)
+    assert res.status_code == 201
+    assert res.json()["accepted"] == 4
+
+    anomalies = api_client.get("/api/v1/anomalies?device_id=node-load-events").json()
+    cats = [a["event_category"] for a in anomalies]
+    assert "appliance_unplugged" in cats
+    assert "load_type_changed" in cats
+    assert "appliance_plugged_in" in cats
+
+    latest = api_client.get("/api/v1/readings/latest?device_id=node-load-events").json()
+    assert latest["inference"]["is_anomaly"] is False
+    assert latest["inference"]["event_category"] == "appliance_unplugged"

@@ -55,6 +55,117 @@ _NORMAL_RF_LABELS = {
 
 
 @dataclass(frozen=True)
+class LoadChangeEvent:
+    """Detected appliance plug-in, plug-out, or load-type transition."""
+
+    event_category: str
+    rule_name: str
+    previous_load_type: str
+    new_load_type: str
+    explanation: str
+
+
+def classify_load_profile(
+    power: float | None,
+    current: float | None = None,
+    power_factor: float | None = None,
+) -> tuple[str, str]:
+    """Classify a reading into `(bucket, human_readable_load_type)` from electrical metrics."""
+    p = float(power) if power is not None and math.isfinite(float(power)) else 0.0
+    c = float(current) if current is not None and math.isfinite(float(current)) else 0.0
+    pf = float(power_factor) if power_factor is not None and math.isfinite(float(power_factor)) else 0.0
+
+    if p < 2.0 and c < 0.02:
+        return "idle", "No Load / Standby"
+    if p < 100.0:
+        if 0.0 < pf < 0.80:
+            return "low_electronic", "Low-Power SMPS / Charger"
+        return "low_resistive", "Low-Power Resistive / LED Load"
+    if p < 600.0:
+        if 0.0 < pf < 0.85:
+            return "medium_inductive", "Medium Inductive / Motor Load"
+        return "medium_resistive", "Medium Resistive / Electronic Load"
+    if pf >= 0.92:
+        return "high_resistive", "High-Power Heating / Resistive Load"
+    return "high_inductive", "High-Power Inductive / Heavy Load"
+
+
+def detect_load_state_change(
+    prev_reading: dict[str, Any] | None,
+    curr_reading: dict[str, Any],
+) -> LoadChangeEvent | None:
+    """Detect plug-in, plug-out, or load-type transitions between consecutive valid readings."""
+    if not prev_reading:
+        return None
+    if str(prev_reading.get("data_quality") or "VALID").upper() != "VALID":
+        return None
+    if str(curr_reading.get("data_quality") or "VALID").upper() != "VALID":
+        return None
+
+    p_prev = prev_reading.get("power")
+    p_curr = curr_reading.get("power")
+    if p_prev is None or p_curr is None:
+        return None
+    prev_p = float(p_prev)
+    curr_p = float(p_curr)
+    if not (math.isfinite(prev_p) and math.isfinite(curr_p)):
+        return None
+
+    prev_c = float(prev_reading.get("current") or 0.0)
+    curr_c = float(curr_reading.get("current") or 0.0)
+    prev_pf = float(prev_reading.get("power_factor", prev_reading.get("pf")) or 0.0)
+    curr_pf = float(curr_reading.get("power_factor", curr_reading.get("pf")) or 0.0)
+    curr_v = float(curr_reading.get("voltage") or 0.0)
+
+    prev_bucket, prev_label = classify_load_profile(prev_p, prev_c, prev_pf)
+    curr_bucket, curr_label = classify_load_profile(curr_p, curr_c, curr_pf)
+
+    # Plug-in: idle -> active with >=5W hysteresis to avoid standby flicker
+    if prev_bucket == "idle" and curr_bucket != "idle" and curr_p >= 5.0:
+        return LoadChangeEvent(
+            event_category="appliance_plugged_in",
+            rule_name="EVENT_LOAD_PLUG_IN",
+            previous_load_type=prev_label,
+            new_load_type=curr_label,
+            explanation=(
+                f"Plugged in {curr_label}: power rose from {prev_p:.1f} W to {curr_p:.1f} W "
+                f"({curr_c:.3f} A, PF {curr_pf:.2f}, {curr_v:.1f} V)."
+            ),
+        )
+
+    # Plug-out: active (>=5W) -> idle (<2W)
+    if prev_bucket != "idle" and prev_p >= 5.0 and curr_bucket == "idle":
+        return LoadChangeEvent(
+            event_category="appliance_unplugged",
+            rule_name="EVENT_LOAD_PLUG_OUT",
+            previous_load_type=prev_label,
+            new_load_type=curr_label,
+            explanation=(
+                f"Unplugged {prev_label}: power dropped from {prev_p:.1f} W to {curr_p:.1f} W "
+                f"(returned to standby at {curr_v:.1f} V)."
+            ),
+        )
+
+    # Load-type change while active (different electrical profile >=30W change, or >=200W jump)
+    delta_p = abs(curr_p - prev_p)
+    if prev_bucket != "idle" and curr_bucket != "idle" and (
+        (prev_bucket != curr_bucket and delta_p >= 30.0) or delta_p >= 200.0
+    ):
+        return LoadChangeEvent(
+            event_category="load_type_changed",
+            rule_name="EVENT_LOAD_TYPE_CHANGE",
+            previous_load_type=prev_label,
+            new_load_type=curr_label,
+            explanation=(
+                f"Load changed from {prev_label} ({prev_p:.1f} W) to {curr_label} "
+                f"({curr_p:.1f} W, {curr_c:.3f} A, PF {curr_pf:.2f}, {curr_v:.1f} V)."
+            ),
+        )
+
+    return None
+
+
+@dataclass(frozen=True)
 class InferenceResult:
     """Combined anomaly detection and classification output for one measurement."""
 

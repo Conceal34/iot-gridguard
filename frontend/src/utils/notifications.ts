@@ -65,10 +65,13 @@ export async function notifyFaultsBatch(events: AnomalyEventOut[]): Promise<numb
 
   const prevId = Number(prevRaw) || 0;
   const unseen = events
-    .filter((e) => e.id > prevId)
+    .filter((e) => e.id > prevId && e.severity !== "info")
     .sort((a, b) => a.id - b.id)
     .slice(-5);
   if (unseen.length === 0) {
+    if (maxId > prevId) {
+      localStorage.setItem(LAST_NOTIFIED_KEY, String(maxId));
+    }
     return 0;
   }
 

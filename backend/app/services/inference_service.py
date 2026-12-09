@@ -10,13 +10,13 @@ import threading
 from typing import Any
 
 import numpy as np
-from sqlalchemy import desc, select
+from sqlalchemy import and_, desc, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.models.database import session_scope
 from backend.app.models.tables import AnomalyEvent, InferenceResult, ModelVersion, SensorReading
-from ml.models.inference import GridGuardInferenceEngine
+from ml.models.inference import GridGuardInferenceEngine, detect_load_state_change
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,35 @@ def _enrich_with_window_context(db: Session, reading: SensorReading) -> dict[str
     return payload
 
 
+def _fetch_previous_valid_reading(db: Session, reading: SensorReading) -> dict[str, Any] | None:
+    """Fetch immediately preceding VALID reading for `reading.device_id` to detect load changes."""
+    prev = db.scalar(
+        select(SensorReading)
+        .where(
+            SensorReading.device_id == reading.device_id,
+            SensorReading.data_quality == "VALID",
+            or_(
+                SensorReading.timestamp < reading.timestamp,
+                and_(
+                    SensorReading.timestamp == reading.timestamp,
+                    SensorReading.id < reading.id,
+                ),
+            ),
+        )
+        .order_by(desc(SensorReading.timestamp), desc(SensorReading.id))
+        .limit(1)
+    )
+    if prev is None:
+        return None
+    return {
+        "data_quality": prev.data_quality,
+        "voltage": prev.voltage,
+        "current": prev.current,
+        "power": prev.power,
+        "power_factor": prev.power_factor,
+    }
+
+
 def run_inference_for_reading_ids(reading_ids: list[int]) -> None:
     """Background task evaluating inserted readings and logging any anomaly/sensor events."""
     if not reading_ids:
@@ -173,26 +202,50 @@ def run_inference_for_reading_ids(reading_ids: list[int]) -> None:
 
                 enriched = _enrich_with_window_context(db, reading)
                 res = engine.predict_one(enriched)
+                prev_valid = _fetch_previous_valid_reading(db, reading)
+                load_change = detect_load_state_change(prev_valid, enriched)
+
+                is_anomaly_flag = res.is_anomaly
+                event_category = res.event_category
+                detection_method = res.detection_method
+                explanation = res.explanation
+                severity = res.severity
+                triggered_rules = list(res.triggered_rules)
+
+                # If a benign load plug-in/plug-out/type switch occurred (with no electrical fault),
+                # record it as an informational load-state event rather than an anomaly fault.
+                log_load_event = (
+                    load_change is not None
+                    and not res.sensor_fault
+                    and (not res.is_anomaly or res.event_category == "load_transition_transient")
+                )
+                if log_load_event and load_change is not None:
+                    is_anomaly_flag = False
+                    event_category = load_change.event_category
+                    detection_method = "load_state_tracker"
+                    explanation = load_change.explanation
+                    severity = "info"
+                    triggered_rules = [load_change.rule_name]
 
                 db.add(
                     InferenceResult(
                         reading_id=reading.id,
                         device_id=reading.device_id,
-                        is_anomaly=res.is_anomaly,
+                        is_anomaly=is_anomaly_flag,
                         sensor_fault=res.sensor_fault,
                         anomaly_score=res.anomaly_score,
-                        event_category=res.event_category,
-                        detection_method=res.detection_method,
+                        event_category=event_category,
+                        detection_method=detection_method,
                         model_version=res.model_version,
                         experimental=res.experimental,
-                        explanation=res.explanation,
+                        explanation=explanation,
                     )
                 )
 
-                if res.is_anomaly or res.sensor_fault:
+                if is_anomaly_flag or res.sensor_fault or log_load_event:
                     details = json.dumps(
                         {
-                            "triggered_rules": list(res.triggered_rules),
+                            "triggered_rules": triggered_rules,
                             "feature_contributions": list(res.feature_contributions),
                         }
                     )
@@ -201,12 +254,12 @@ def run_inference_for_reading_ids(reading_ids: list[int]) -> None:
                             reading_id=reading.id,
                             device_id=reading.device_id,
                             event_timestamp=reading.timestamp,
-                            event_category=res.event_category,
-                            detection_method=res.detection_method,
-                            severity=res.severity,
+                            event_category=event_category,
+                            detection_method=detection_method,
+                            severity=severity,
                             anomaly_score=res.anomaly_score,
                             model_version=res.model_version,
-                            explanation=res.explanation,
+                            explanation=explanation,
                             details_json=details,
                         )
                     )

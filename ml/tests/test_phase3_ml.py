@@ -338,3 +338,26 @@ def test_random_forest_confidence_in_inference_explanation(tmp_path: Path) -> No
     assert pred.is_anomaly is True
     assert "[Random Forest:" in pred.explanation
     assert "conf)]" in pred.explanation
+
+
+def test_detect_load_state_change_plug_in_out_and_type_switch() -> None:
+    from ml.models.inference import detect_load_state_change
+
+    idle = {"data_quality": "VALID", "voltage": 245.0, "current": 0.0, "power": 0.0, "pf": 0.0}
+    laptop = {"data_quality": "VALID", "voltage": 245.0, "current": 0.23, "power": 36.5, "pf": 0.64}
+    iron = {"data_quality": "VALID", "voltage": 237.6, "current": 3.98, "power": 948.0, "pf": 1.0}
+
+    plug_in = detect_load_state_change(idle, laptop)
+    assert plug_in is not None
+    assert plug_in.event_category == "appliance_plugged_in"
+    assert "Low-Power SMPS / Charger" in plug_in.explanation
+
+    switched = detect_load_state_change(laptop, iron)
+    assert switched is not None
+    assert switched.event_category == "load_type_changed"
+    assert "High-Power Heating / Resistive Load" in switched.explanation
+
+    plug_out = detect_load_state_change(iron, idle)
+    assert plug_out is not None
+    assert plug_out.event_category == "appliance_unplugged"
+    assert "Unplugged High-Power Heating / Resistive Load" in plug_out.explanation

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, PlugZap, ShieldAlert } from "lucide-react";
 import type { AnomalyEventOut } from "../types/api";
 import { formatNum, formatUtcTimestamp, severityBadgeClass } from "../utils/format";
 
@@ -54,12 +54,21 @@ export function ExplainableFaultCard({
       : PRESET_LABELS;
 
   const reading = event.supporting_reading;
+  const isLoadEvent =
+    event.severity === "info" &&
+    (event.event_category === "appliance_plugged_in" ||
+      event.event_category === "appliance_unplugged" ||
+      event.event_category === "load_type_changed");
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5 text-amber-500" />
+          {isLoadEvent ? (
+            <PlugZap className="h-5 w-5 text-sky-500" />
+          ) : (
+            <ShieldAlert className="h-5 w-5 text-amber-500" />
+          )}
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-slate-900 dark:text-slate-100">
@@ -98,10 +107,20 @@ export function ExplainableFaultCard({
       </div>
 
       {/* Why did this fault happen? */}
-      <div className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-sm text-slate-800 dark:text-slate-200">
-        <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-500">
-          <AlertTriangle className="h-3.5 w-3.5" />
-          Why this incident triggered
+      <div
+        className={`mt-3 rounded-lg border p-3 text-sm text-slate-800 dark:text-slate-200 ${
+          isLoadEvent
+            ? "border-sky-500/25 bg-sky-500/5"
+            : "border-amber-500/20 bg-amber-500/5"
+        }`}
+      >
+        <div
+          className={`mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide ${
+            isLoadEvent ? "text-sky-500" : "text-amber-500"
+          }`}
+        >
+          {isLoadEvent ? <PlugZap className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+          {isLoadEvent ? "Load State Change" : "Why this incident triggered"}
         </div>
         <p>{event.explanation}</p>
         {event.triggered_rules.length > 0 && (
