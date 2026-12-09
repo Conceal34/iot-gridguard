@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from backend.app.core.security import verify_api_key
+from backend.app.core.rate_limit import enforce_rate_limit
+from backend.app.core.security import verify_api_key, verify_read_api_key
 from backend.app.models.database import get_db
 from backend.app.models.tables import AnomalyEvent, SensorReading
 from backend.app.schemas.telemetry import (
@@ -53,7 +54,7 @@ def _serialize_anomaly(event: AnomalyEvent, reading: SensorReading | None) -> An
     )
 
 
-@router.get("", response_model=list[AnomalyEventOut])
+@router.get("", response_model=list[AnomalyEventOut], dependencies=[Depends(verify_read_api_key)])
 def list_anomalies(
     device_id: str | None = Query(default=None),
     severity: str | None = Query(default=None),
@@ -91,7 +92,7 @@ def list_anomalies(
 @router.post(
     "/{event_id}/label",
     response_model=AnomalyEventOut,
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(verify_api_key), Depends(enforce_rate_limit)],
 )
 def confirm_event_label(
     event_id: int,

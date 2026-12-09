@@ -22,12 +22,14 @@ export function MLInsightsPage({ mlStatus, predictions }: MLInsightsPageProps) {
     e.preventDefault();
     setProbeError(null);
     try {
+      const parseOpt = (raw: string): number | null =>
+        raw.trim() === "" ? null : Number(raw);
       const res = await apiClient.predictProbe({
-        voltage: Number(voltage),
-        current: Number(current),
-        power: Number(power),
-        frequency: Number(frequency),
-        power_factor: Number(pf),
+        voltage: parseOpt(voltage),
+        current: parseOpt(current),
+        power: parseOpt(power),
+        frequency: parseOpt(frequency),
+        power_factor: parseOpt(pf),
       });
       setProbeResult(res);
     } catch (err) {
@@ -84,7 +86,7 @@ export function MLInsightsPage({ mlStatus, predictions }: MLInsightsPageProps) {
       <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
           <FlaskConical className="h-4 w-4 text-sky-500" />
-          Test Inference Endpoint (`POST /api/v1/ml/predict`)
+          Test Inference Endpoint (POST /api/v1/ml/predict)
         </div>
         <form onSubmit={handleProbe} className="grid grid-cols-2 gap-3 sm:grid-cols-6">
           {[

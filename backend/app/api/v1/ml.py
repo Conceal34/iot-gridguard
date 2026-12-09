@@ -7,7 +7,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.rate_limit import enforce_rate_limit
-from backend.app.core.security import verify_api_key
+from backend.app.core.security import verify_api_key, verify_read_api_key
 from backend.app.models.database import get_db
 from backend.app.models.tables import InferenceResult, ModelVersion
 from backend.app.schemas.telemetry import (
@@ -25,10 +25,9 @@ from backend.app.services.inference_service import (
 router = APIRouter(prefix="/ml", tags=["ml"])
 
 
-@router.get("/status", response_model=MLStatusOut)
+@router.get("/status", response_model=MLStatusOut, dependencies=[Depends(verify_read_api_key)])
 def get_ml_status(db: Session = Depends(get_db)) -> MLStatusOut:
     """Return ML model availability, active versions, and registered DB model history."""
-    sync_model_versions(db)
     engine = get_inference_engine()
     base = engine.status()
     versions = list(db.scalars(select(ModelVersion).order_by(desc(ModelVersion.created_at))).all())
@@ -74,7 +73,11 @@ def run_ml_predict(payload: MLPredictIn) -> MLPredictOut:
     )
 
 
-@router.get("/predictions/recent", response_model=list[InferenceSummaryOut])
+@router.get(
+    "/predictions/recent",
+    response_model=list[InferenceSummaryOut],
+    dependencies=[Depends(verify_read_api_key)],
+)
 def list_recent_predictions(
     device_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
@@ -95,9 +98,10 @@ def list_recent_predictions(
 @router.post(
     "/reload",
     response_model=MLStatusOut,
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(verify_api_key), Depends(enforce_rate_limit)],
 )
 def reload_ml_models(db: Session = Depends(get_db)) -> MLStatusOut:
     """Clear cached Joblib model bundle and sync newly trained model version."""
     reset_inference_engine_cache()
+    sync_model_versions(db)
     return get_ml_status(db)

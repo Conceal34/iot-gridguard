@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Settings, X } from "lucide-react";
 import { getApiBaseUrl, getStoredApiKey, setApiConfig } from "../api/client";
 
@@ -11,6 +11,13 @@ interface ServerSettingsModalProps {
 export function ServerSettingsModal({ open, onClose, onSaved }: ServerSettingsModalProps) {
   const [baseUrl, setBaseUrl] = useState(getApiBaseUrl());
   const [apiKey, setApiKey] = useState(getStoredApiKey());
+
+  useEffect(() => {
+    if (open) {
+      setBaseUrl(getApiBaseUrl());
+      setApiKey(getStoredApiKey());
+    }
+  }, [open]);
 
   if (!open) return null;
 

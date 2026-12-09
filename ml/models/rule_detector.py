@@ -27,9 +27,9 @@ class RuleConfig:
     min_frequency_hz: float = 49.0
     max_frequency_hz: float = 51.0
     current_roc_threshold_a_per_s: float = 3.0
-    current_delta_threshold_a: float = 4.0
+    current_delta_threshold_a: float = 8.0
     power_roc_threshold_w_per_s: float = 500.0
-    power_delta_threshold_w: float = 600.0
+    power_delta_threshold_w: float = 1800.0
     max_expected_power_w: float = 3500.0
 
 

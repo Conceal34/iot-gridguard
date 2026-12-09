@@ -52,15 +52,113 @@ def _prepare_feature_frame(df: pd.DataFrame, feature_cols: list[str]) -> pd.Data
     return work
 
 
-def _extract_binary_labels(df: pd.DataFrame) -> np.ndarray | None:
-    """Extract 0/1 anomaly ground truth when `event_label` has explicit non-empty labels."""
+NORMAL_LABELS = {"normal", "normal_idle", "normal_active_load", "normal_operation"}
+
+
+def _extract_binary_labels(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray] | None:
+    """Extract `(mask, y_binary)` for rows with explicit `event_label` values.
+
+    Returns `None` when labeled rows do not contain both normal (`0`) and anomaly (`1`)
+    ground-truth examples (or when all rows are normal-only for fitting).
+    """
     if "event_label" not in df.columns:
         return None
-    labels = df["event_label"].dropna().astype(str).str.strip()
-    labels = labels[labels != ""]
-    if len(labels) != len(df) or len(labels) == 0:
+    raw = df["event_label"].astype("string").fillna("").str.strip()
+    mask = (raw != "").to_numpy()
+    if not np.any(mask):
         return None
-    return np.where(labels.str.lower() == "normal", 0, 1)
+    labels = raw[mask].str.lower()
+    y_bin = np.where(labels.isin(NORMAL_LABELS), 0, 1)
+    return mask, y_bin
+
+
+def _assign_load_regimes(df: pd.DataFrame) -> pd.Series:
+    """Bucket rows into electrical load regimes without modifying row order."""
+    return pd.cut(
+        pd.to_numeric(df["power"], errors="coerce").fillna(0.0),
+        bins=[-np.inf, 2.0, 100.0, 600.0, np.inf],
+        labels=["idle", "low_active", "mid_active", "high_active"],
+    )
+
+
+def _split_regime_chronological(
+    df: pd.DataFrame, train_ratio: float = 0.7
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split chronologically within each load regime so active sessions appear in both train & test."""
+    if len(df) < 20 or "power" not in df.columns:
+        return split_chronological(df, train_ratio=train_ratio)
+    regimes = _assign_load_regimes(df)
+    train_parts: list[pd.DataFrame] = []
+    test_parts: list[pd.DataFrame] = []
+    for name in ["idle", "low_active", "mid_active", "high_active"]:
+        sub = df[regimes == name].copy()
+        if sub.empty:
+            continue
+        if len(sub) < 4:
+            train_parts.append(sub)
+            continue
+        tr, te = split_chronological(sub, train_ratio=train_ratio)
+        train_parts.append(tr)
+        test_parts.append(te)
+    if not test_parts:
+        return split_chronological(df, train_ratio=train_ratio)
+    tr_df = pd.concat(train_parts, ignore_index=True)
+    te_df = pd.concat(test_parts, ignore_index=True)
+    if "timestamp" in tr_df.columns:
+        tr_df = tr_df.sort_values("timestamp").reset_index(drop=True)
+        te_df = te_df.sort_values("timestamp").reset_index(drop=True)
+    return tr_df, te_df
+
+
+def _balance_load_regimes(df: pd.DataFrame, max_ratio: float = 2.0) -> pd.DataFrame:
+    """Downsample over-represented load regimes chronologically without fabricating rows."""
+    if len(df) < 20 or "power" not in df.columns:
+        return df
+    regimes = _assign_load_regimes(df)
+    counts = regimes.value_counts()
+    non_empty = [int(c) for c in counts.values if c > 0]
+    if len(non_empty) < 2:
+        return df
+
+    # Cap majority regime (typically idle) at max(150, max_ratio * total_active) so active
+    # appliance regimes are not drowned out as <1% outliers in IsolationForest fitting.
+    active_total = int(sum(c for name, c in counts.items() if name != "idle" and c > 0))
+    cap = max(150, int(round(max_ratio * active_total)))
+    parts: list[pd.DataFrame] = []
+    for name, count in counts.items():
+        if count == 0:
+            continue
+        group = df[regimes == name]
+        if name == "idle" and len(group) > cap:
+            idx = np.linspace(0, len(group) - 1, cap, dtype=int)
+            parts.append(group.iloc[idx])
+        else:
+            parts.append(group)
+    balanced = pd.concat(parts, ignore_index=False)
+    return balanced.sort_index().reset_index(drop=True)
+
+
+def _compute_regime_baselines(
+    fit_df: pd.DataFrame, feature_cols: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Compute per-load-regime mean/std statistics for context-aware z-score explainability."""
+    if fit_df.empty or "power" not in fit_df.columns:
+        return {}
+    regimes = _assign_load_regimes(fit_df)
+    baselines: dict[str, dict[str, Any]] = {}
+    for name in ["idle", "low_active", "mid_active", "high_active"]:
+        sub = fit_df[regimes == name]
+        if len(sub) < 3:
+            continue
+        means: dict[str, float] = {}
+        stds: dict[str, float] = {}
+        for col in feature_cols:
+            vals = pd.to_numeric(sub[col], errors="coerce").dropna()
+            means[col] = round(float(vals.mean()), 6) if not vals.empty else 0.0
+            std_val = float(vals.std(ddof=0)) if len(vals) > 1 else 0.0
+            stds[col] = round(std_val if std_val > 1e-6 else 1.0, 6)
+        baselines[name] = {"count": int(len(sub)), "means": means, "stds": stds}
+    return baselines
 
 
 def train_isolation_forest(
@@ -72,13 +170,14 @@ def train_isolation_forest(
     random_state: int = 42,
     train_ratio: float = 0.7,
     model_version: str | None = None,
+    balance_regimes: bool = False,
 ) -> dict[str, Any]:
     """Train StandardScaler + IsolationForest chronologically and save via Joblib."""
     raw_df = pd.read_csv(features_csv)
     if "data_quality" in raw_df.columns:
         raw_df = raw_df[raw_df["data_quality"] == "VALID"].copy()
     if "timestamp" in raw_df.columns:
-        raw_df["timestamp"] = pd.to_datetime(raw_df["timestamp"], utc=True, errors="coerce")
+        raw_df["timestamp"] = pd.to_datetime(raw_df["timestamp"], format="mixed", utc=True, errors="coerce")
         raw_df = raw_df.dropna(subset=["timestamp"]).sort_values("timestamp").reset_index(drop=True)
 
     prepared = _prepare_feature_frame(raw_df, IF_FEATURE_COLUMNS)
@@ -87,12 +186,22 @@ def train_isolation_forest(
             f"Need at least 4 VALID samples to train Isolation Forest, found {len(prepared)}"
         )
 
-    train_df, test_df = split_chronological(prepared, train_ratio=train_ratio)
-    train_labels = _extract_binary_labels(train_df)
-    if train_labels is not None and np.any(train_labels == 0):
-        fit_df = train_df[train_labels == 0].copy()
+    if balance_regimes:
+        train_df, test_df = _split_regime_chronological(prepared, train_ratio=train_ratio)
+    else:
+        train_df, test_df = split_chronological(prepared, train_ratio=train_ratio)
+    train_extracted = _extract_binary_labels(train_df)
+    if train_extracted is not None:
+        train_mask, train_y = train_extracted
+        # Fit on explicitly normal rows when available (unlabeled rows excluded if normal labels exist).
+        normal_mask = np.zeros(len(train_df), dtype=bool)
+        normal_mask[np.where(train_mask)[0][train_y == 0]] = True
+        fit_df = train_df[normal_mask].copy() if np.any(normal_mask) else train_df.copy()
     else:
         fit_df = train_df.copy()
+
+    if balance_regimes:
+        fit_df = _balance_load_regimes(fit_df)
 
     scaler = StandardScaler()
     x_train_df = fit_df[IF_FEATURE_COLUMNS]
@@ -109,6 +218,8 @@ def train_isolation_forest(
     version = model_version or f"iforest-v{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
     trained_at = datetime.now(timezone.utc).isoformat()
 
+    regime_baselines = _compute_regime_baselines(fit_df, IF_FEATURE_COLUMNS)
+
     bundle = {
         "model_type": "IsolationForest",
         "model_version": version,
@@ -122,7 +233,9 @@ def train_isolation_forest(
             "n_estimators": 100,
             "contamination": contamination,
             "random_state": random_state,
+            "balance_regimes": balance_regimes,
         },
+        "regime_baselines": regime_baselines,
         "scaler": scaler,
         "model": model,
     }
@@ -136,11 +249,24 @@ def train_isolation_forest(
     x_test_scaled = scaler.transform(test_df[IF_FEATURE_COLUMNS])
     raw_preds = model.predict(x_test_scaled)
     y_pred = np.where(raw_preds == -1, 1, 0)
-    y_true = _extract_binary_labels(test_df)
+    test_extracted = _extract_binary_labels(test_df)
+    y_true: np.ndarray | None = None
+    eval_y_pred = y_pred
     test_ts = test_df["timestamp"] if "timestamp" in test_df.columns else None
+    if test_extracted is not None:
+        test_mask, labeled_y = test_extracted
+        # Only compute confusion-matrix metrics if labeled rows cover both normal (0) and anomaly (1)
+        # OR cover the entire test split.
+        has_both_classes = np.any(labeled_y == 0) and np.any(labeled_y == 1)
+        if np.all(test_mask) or has_both_classes:
+            y_true = labeled_y
+            eval_y_pred = y_pred[test_mask]
+            if test_ts is not None:
+                test_ts = test_ts.iloc[test_mask].reset_index(drop=True)
+
     cm_plot_path = (
         REPO_ROOT / "ml" / "evaluation" / "confusion_matrix_iforest.png"
-        if y_true is not None
+        if y_true is not None and np.any(y_true == 1)
         else None
     )
 
@@ -149,7 +275,7 @@ def train_isolation_forest(
         experimental=experimental,
         train_samples=len(fit_df),
         y_true=y_true,
-        y_pred=y_pred,
+        y_pred=eval_y_pred,
         timestamps=test_ts,
         cm_plot_path=cm_plot_path,
     )
@@ -194,12 +320,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Explicit model version string.",
     )
+    parser.add_argument(
+        "--balance-regimes",
+        action="store_true",
+        help="Chronologically downsample over-represented idle regime relative to active loads.",
+    )
     args = parser.parse_args(argv)
 
     result = train_isolation_forest(
         features_csv=args.input,
         contamination=args.contamination,
         model_version=args.version,
+        balance_regimes=args.balance_regimes,
     )
     print(
         f"Trained {result['model_version']} (experimental={result['experimental']}, "

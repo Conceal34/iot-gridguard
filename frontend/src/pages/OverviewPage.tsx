@@ -43,7 +43,10 @@ export function OverviewPage({
 }: OverviewPageProps) {
   const reading = latest?.reading ?? null;
   const inf = latest?.inference ?? null;
-  const primaryDevice = devices[0] ?? null;
+  const primaryDevice =
+    (reading ? devices.find((d) => d.device_id === reading.device_id) : undefined) ??
+    devices[0] ??
+    null;
   const latestAnomaly = anomalies[0] ?? null;
 
   const isFaultNow = Boolean(inf?.is_anomaly || inf?.sensor_fault);

@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from backend.app.models.tables import Device, DeviceStatus, SensorReading
 from backend.app.schemas.telemetry import ReadingItemIn
 
+_DEDUP_REBOOT_WINDOW_SECONDS = 300.0
+
 
 def classify_reading_quality(item: ReadingItemIn) -> str:
     """Assign `data_quality` without fabricating missing sensor measurements."""
@@ -45,10 +47,17 @@ def compute_corrected_power(voltage: float | None, power: float | None, v_ref: f
     return round(float(power) * ((v_ref / float(voltage)) ** 2), 3)
 
 
-def compute_dedup_key(device_id: str, item: ReadingItemIn, resolved_ts: datetime) -> str:
+def compute_dedup_key(
+    device_id: str,
+    item: ReadingItemIn,
+    resolved_ts: datetime,
+    include_timestamp_salt: bool = False,
+) -> str:
     """Build deterministic deduplication key so retries never create duplicate rows."""
-    if item.seq is not None and item.uptime_ms is not None:
+    if item.seq is not None and item.uptime_ms is not None and not include_timestamp_salt:
         raw = f"{device_id}:seq={item.seq}:uptime={item.uptime_ms}"
+    elif item.seq is not None and item.uptime_ms is not None:
+        raw = f"{device_id}:seq={item.seq}:uptime={item.uptime_ms}:ts={resolved_ts.astimezone(timezone.utc).isoformat()}"
     else:
         raw = f"{device_id}:ts={resolved_ts.astimezone(timezone.utc).isoformat()}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:48]
@@ -72,11 +81,23 @@ def resolve_sample_timestamp(
 
 def _ensure_device(db: Session, device_id: str) -> Device:
     device = db.scalar(select(Device).where(Device.device_id == device_id))
-    if device is None:
-        device = Device(device_id=device_id, name=device_id)
-        db.add(device)
-        db.flush()
-    return device
+    if device is not None:
+        return device
+    device = Device(device_id=device_id, name=device_id)
+    try:
+        with db.begin_nested():
+            db.add(device)
+            db.flush()
+        return device
+    except IntegrityError:
+        existing = db.scalar(select(Device).where(Device.device_id == device_id))
+        if existing is not None:
+            return existing
+        raise
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 def ingest_readings(
@@ -92,28 +113,53 @@ def ingest_readings(
 
     resolved: list[tuple[ReadingItemIn, datetime, str, str]] = []
     for item in items:
-        item_device = item.device_id or device_id
         ts = resolve_sample_timestamp(item, received_at, sent_uptime_ms)
         quality = classify_reading_quality(item)
-        dedup_key = compute_dedup_key(item_device, item, ts)
+        dedup_key = compute_dedup_key(device_id, item, ts)
         resolved.append((item, ts, quality, dedup_key))
 
     candidate_keys = [r[3] for r in resolved]
-    existing_keys = set(
-        db.scalars(
-            select(SensorReading.dedup_key).where(
+    existing_by_key: dict[str, datetime] = {
+        key: _as_utc(ts)
+        for key, ts in db.execute(
+            select(SensorReading.dedup_key, SensorReading.timestamp).where(
                 SensorReading.device_id == device_id,
                 SensorReading.dedup_key.in_(candidate_keys),
             )
         ).all()
-    )
+    }
+
+    # If a key matches an old reading from a prior boot (>5 min apart), salt it so post-reboot
+    # `(seq, uptime_ms)` counters do not silently collide with historical sessions.
+    salted_resolved: list[tuple[ReadingItemIn, datetime, str, str]] = []
+    salted_candidates: list[str] = []
+    for item, ts, quality, dedup_key in resolved:
+        existing_ts = existing_by_key.get(dedup_key)
+        if (
+            existing_ts is not None
+            and item.seq is not None
+            and item.uptime_ms is not None
+            and abs((_as_utc(ts) - existing_ts).total_seconds()) > _DEDUP_REBOOT_WINDOW_SECONDS
+        ):
+            dedup_key = compute_dedup_key(device_id, item, ts, include_timestamp_salt=True)
+            salted_candidates.append(dedup_key)
+        salted_resolved.append((item, ts, quality, dedup_key))
+
+    if salted_candidates:
+        for key in db.scalars(
+            select(SensorReading.dedup_key).where(
+                SensorReading.device_id == device_id,
+                SensorReading.dedup_key.in_(salted_candidates),
+            )
+        ).all():
+            existing_by_key[key] = received_at
 
     inserted_rows: list[SensorReading] = []
     duplicates_ignored = 0
     seen_in_batch: set[str] = set()
 
-    for item, ts, quality, dedup_key in resolved:
-        if dedup_key in existing_keys or dedup_key in seen_in_batch:
+    for item, ts, quality, dedup_key in salted_resolved:
+        if dedup_key in existing_by_key or dedup_key in seen_in_batch:
             duplicates_ignored += 1
             continue
         seen_in_batch.add(dedup_key)
@@ -171,24 +217,40 @@ def _update_device_status(
             packet_loss_count=0,
             power_reset_count=0,
         )
-        db.add(status_row)
+        try:
+            with db.begin_nested():
+                db.add(status_row)
+                db.flush()
+        except IntegrityError:
+            status_row = db.scalar(select(DeviceStatus).where(DeviceStatus.device_id == device_id))
+            if status_row is None:
+                raise
 
     status_row.last_seen_at = seen_at
     status_row.connectivity_status = "online"
     status_row.updated_at = seen_at
-    if buffered_dropped > 0:
-        status_row.buffered_dropped_total = max(status_row.buffered_dropped_total, buffered_dropped)
 
+    reset_seen = False
     for row in inserted_rows:
-        if row.seq is not None and status_row.last_seq is not None:
-            if row.seq > status_row.last_seq + 1:
-                status_row.packet_loss_count += row.seq - status_row.last_seq - 1
         if row.uptime_ms is not None and status_row.last_uptime_ms is not None:
             if row.uptime_ms < status_row.last_uptime_ms:
                 status_row.power_reset_count += 1
+                reset_seen = True
+        elif row.seq is not None and status_row.last_seq is not None:
+            if row.seq > status_row.last_seq + 1:
+                status_row.packet_loss_count += row.seq - status_row.last_seq - 1
+        if row.seq is not None and status_row.last_seq is not None and not reset_seen:
+            if row.seq > status_row.last_seq + 1 and row.uptime_ms is not None and status_row.last_uptime_ms is not None:
+                status_row.packet_loss_count += row.seq - status_row.last_seq - 1
         if row.seq is not None:
             status_row.last_seq = row.seq
         if row.uptime_ms is not None:
             status_row.last_uptime_ms = row.uptime_ms
         status_row.last_data_quality = row.data_quality
         status_row.sensor_status = "sensor_error" if row.data_quality == "SENSOR_ERROR" else "ok"
+
+    if buffered_dropped > 0:
+        if reset_seen or buffered_dropped < status_row.buffered_dropped_total:
+            status_row.buffered_dropped_total += buffered_dropped
+        else:
+            status_row.buffered_dropped_total = max(status_row.buffered_dropped_total, buffered_dropped)

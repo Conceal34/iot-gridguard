@@ -30,6 +30,29 @@ IF_FEATURE_COLUMNS = [
     "w10s_power_roc",
 ]
 
+FEATURE_META: dict[str, tuple[str, str]] = {
+    "voltage": ("RMS Voltage", "V"),
+    "current": ("RMS Current", "A"),
+    "power": ("Active Power", "W"),
+    "frequency": ("Line Frequency", "Hz"),
+    "power_factor": ("Power Factor", ""),
+    "w10s_voltage_std": ("10s Voltage Ripple", "V"),
+    "w10s_power_mean": ("10s Mean Power", "W"),
+    "w10s_power_std": ("10s Power Volatility", "W"),
+    "w10s_voltage_roc": ("10s Voltage Ramp", "V/s"),
+    "w10s_power_roc": ("10s Power Ramp", "W/s"),
+}
+
+_TRANSIENT_FEATURES = {"w10s_power_roc", "w10s_power_std", "w10s_voltage_std", "w10s_voltage_roc"}
+_NORMAL_RF_LABELS = {
+    "normal",
+    "normal_idle",
+    "normal_active_load",
+    "normal_laptop_load",
+    "normal_iron_load",
+    "normal_operation",
+}
+
 
 @dataclass(frozen=True)
 class InferenceResult:
@@ -51,35 +74,95 @@ class InferenceResult:
         return asdict(self)
 
 
+def _classify_regime_name(power: float | None) -> str:
+    if power is None or power < 2.0:
+        return "idle"
+    if power < 100.0:
+        return "low_active"
+    if power < 600.0:
+        return "mid_active"
+    return "high_active"
+
+
 def _compute_feature_contributions(
     feature_cols: list[str],
     raw_row: np.ndarray,
     scaled_row: np.ndarray,
     scaler: Any,
+    model: Any = None,
+    raw_decision: float | None = None,
+    regime_baselines: dict[str, Any] | None = None,
     top_k: int = 5,
 ) -> tuple[dict[str, Any], ...]:
-    """Rank features by standardized deviation (`z_score`) from the training baseline."""
+    """Rank features by Isolation Forest marginal score impact (`score_delta`) and baseline z-score."""
     means = getattr(scaler, "mean_", None)
+    scales = getattr(scaler, "scale_", None)
+
+    power_idx = feature_cols.index("power") if "power" in feature_cols else None
+    power_val = float(raw_row[power_idx]) if power_idx is not None else None
+    regime_name = _classify_regime_name(power_val)
+    regime_entry = (regime_baselines or {}).get(regime_name)
+    active_regime_label = regime_name if regime_entry else "global"
+
+    # Compute marginal Isolation Forest score attribution via a single vectorized batch call.
+    score_deltas: list[float | None] = [None] * len(feature_cols)
+    if model is not None and raw_decision is not None and len(feature_cols) > 0:
+        try:
+            perturbed = np.repeat(scaled_row.reshape(1, -1), len(feature_cols), axis=0)
+            for idx, col in enumerate(feature_cols):
+                if regime_entry and means is not None and scales is not None:
+                    r_mean = float(regime_entry["means"].get(col, means[idx]))
+                    sc = float(scales[idx]) if float(scales[idx]) > 1e-9 else 1.0
+                    perturbed[idx, idx] = (r_mean - float(means[idx])) / sc
+                else:
+                    perturbed[idx, idx] = 0.0
+            pert_decisions = model.decision_function(perturbed)
+            base_risk = -float(raw_decision)
+            for idx in range(len(feature_cols)):
+                pert_risk = -float(pert_decisions[idx])
+                score_deltas[idx] = round(base_risk - pert_risk, 5)
+        except Exception:
+            score_deltas = [None] * len(feature_cols)
+
     items: list[dict[str, Any]] = []
     for idx, col in enumerate(feature_cols):
-        z_val = float(scaled_row[idx])
         obs_val = float(raw_row[idx])
-        base_mean = float(means[idx]) if means is not None else obs_val
+        if regime_entry:
+            base_mean = float(regime_entry["means"].get(col, obs_val))
+            base_std = float(regime_entry["stds"].get(col, 1.0))
+            z_val = (obs_val - base_mean) / (base_std if base_std > 1e-6 else 1.0)
+        else:
+            base_mean = float(means[idx]) if means is not None else obs_val
+            z_val = float(scaled_row[idx])
+
         direction = (
             "above_baseline"
             if z_val > 0.5
             else ("below_baseline" if z_val < -0.5 else "within_baseline")
         )
+        disp_name, unit = FEATURE_META.get(col, (col, ""))
         items.append(
             {
                 "feature": col,
+                "display_name": disp_name,
+                "unit": unit,
+                "regime": active_regime_label,
                 "observed": round(obs_val, 4),
                 "baseline_mean": round(base_mean, 4),
-                "z_score": round(z_val, 3),
+                "z_score": round(float(z_val), 3),
+                "score_delta": score_deltas[idx],
                 "direction": direction,
             }
         )
-    items.sort(key=lambda item: abs(item["z_score"]), reverse=True)
+
+    items.sort(
+        key=lambda item: (
+            1 if (item["score_delta"] is not None and item["score_delta"] > 0.0) else 0,
+            float(item["score_delta"]) if item["score_delta"] is not None else 0.0,
+            abs(float(item["z_score"])),
+        ),
+        reverse=True,
+    )
     return tuple(items[:top_k])
 
 
@@ -117,6 +200,24 @@ def build_feature_vector(reading: dict[str, Any], feature_cols: list[str]) -> np
             row_values.append(float(raw_val))
 
     return np.array([row_values], dtype=float)
+
+
+def _format_feature_summary(
+    contributions: tuple[dict[str, Any], ...],
+    max_items: int = 2,
+) -> str:
+    """Format top deviating features with human-friendly labels, units, and z-score."""
+    if not contributions:
+        return ""
+    parts: list[str] = []
+    for item in contributions[:max_items]:
+        name = item.get("display_name") or item["feature"]
+        unit = f" {item['unit']}" if item.get("unit") else ""
+        parts.append(
+            f"{name}={item['observed']:.2f}{unit} vs base {item['baseline_mean']:.2f}{unit} "
+            f"(z={item['z_score']:+.2f})"
+        )
+    return ", ".join(parts)
 
 
 class GridGuardInferenceEngine:
@@ -199,39 +300,81 @@ class GridGuardInferenceEngine:
                 experimental = bool(self.if_bundle.get("experimental", True))
                 method = "hybrid_rule_if" if rule_res.electrical_anomaly else "isolation_forest"
                 contributions = _compute_feature_contributions(
-                    feature_cols, vec[0], scaled[0], scaler
+                    feature_cols,
+                    vec[0],
+                    scaled[0],
+                    scaler,
+                    model=model,
+                    raw_decision=raw_decision,
+                    regime_baselines=self.if_bundle.get("regime_baselines"),
                 )
 
         rf_category: str | None = None
+        rf_confidence: float | None = None
         if self.rf_bundle is not None:
             rf_cols = list(self.rf_bundle["feature_columns"])
             vec = build_feature_vector(reading, rf_cols)
             if vec is not None:
                 vec_df = pd.DataFrame(vec, columns=rf_cols)
                 rf_scaled = self.rf_bundle["scaler"].transform(vec_df)
-                rf_category = str(self.rf_bundle["model"].predict(rf_scaled)[0])
+                rf_model = self.rf_bundle["model"]
+                rf_category = str(rf_model.predict(rf_scaled)[0])
+                if hasattr(rf_model, "predict_proba"):
+                    rf_confidence = round(float(np.max(rf_model.predict_proba(rf_scaled)[0])), 3)
 
         is_anom = rule_res.electrical_anomaly or if_anom
         category = rule_res.event_category
-        if category == "normal" and rf_category and rf_category != "normal":
+        is_transient = (
+            not rule_res.electrical_anomaly
+            and if_anom
+            and (if_score is not None and if_score <= 0.05)
+            and bool(contributions)
+            and contributions[0]["feature"] in _TRANSIENT_FEATURES
+        )
+
+        if category == "normal" and rf_category and rf_category.lower() not in _NORMAL_RF_LABELS:
             category = rf_category
             is_anom = True
+            if method == "rule_based":
+                method = "random_forest"
+        elif category == "normal" and is_transient:
+            category = "load_transition_transient"
         elif category == "normal" and if_anom:
             category = "unclassified_ml_anomaly"
 
         severity = rule_res.severity
         if is_anom and severity == "info":
-            severity = "medium" if (if_score is not None and if_score > 0.1) else "low"
+            if is_transient:
+                severity = "low"
+            else:
+                severity = "medium" if (if_score is not None and if_score > 0.1) else "low"
 
         explanation = rule_res.explanation
         if if_anom and not rule_res.electrical_anomaly:
-            top_feat = contributions[0]["feature"] if contributions else "multivariate"
-            explanation = (
-                f"Isolation Forest flagged deviation led by {top_feat} (score={if_score:.4f}); "
-                f"{rule_res.explanation}"
-            )
+            top_summary = _format_feature_summary(contributions, max_items=2)
+            regime_tag = contributions[0].get("regime", "global") if contributions else "global"
+            detail_part = f" led by {top_summary}" if top_summary else ""
+            if is_transient:
+                explanation = (
+                    f"Appliance load transition detected (score={if_score:.4f}; "
+                    f"voltage & frequency nominal){detail_part}."
+                )
+            else:
+                explanation = (
+                    f"Pattern deviates from {regime_tag} baseline (score={if_score:.4f}; "
+                    f"all electrical thresholds nominal){detail_part}."
+                )
         elif if_anom and rule_res.electrical_anomaly:
-            explanation = f"{rule_res.explanation} (Isolation Forest score={if_score:.4f})"
+            top_summary = _format_feature_summary(contributions, max_items=2)
+            detail_part = f"; top deviations: {top_summary}" if top_summary else ""
+            explanation = (
+                f"{rule_res.explanation} (Isolation Forest score={if_score:.4f}{detail_part})"
+            )
+
+        if rf_category and rf_category.lower() not in _NORMAL_RF_LABELS and rf_confidence is not None:
+            explanation = (
+                f"{explanation} [Random Forest: {rf_category} ({rf_confidence * 100:.0f}% conf)]"
+            )
 
         return InferenceResult(
             is_anomaly=is_anom,

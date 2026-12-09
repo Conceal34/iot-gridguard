@@ -233,3 +233,134 @@ def test_api_key_auth_ml_predict_and_rate_limit(
             json={"voltage": 230.0, "current": 0.2, "power": 30.0, "frequency": 50.0, "power_factor": 0.7},
         )
         assert fourth.status_code == 429
+
+
+def test_security_hardening_reboot_dedup_and_out_of_range_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_file = tmp_path / "hardening.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("GRIDGUARD_API_KEY", "")
+    monkeypatch.setenv("REQUIRE_API_KEY", "true")
+    monkeypatch.setenv("REQUIRE_API_KEY_FOR_READS", "true")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
+    get_settings.cache_clear()
+    reset_inference_engine_cache()
+    rate_limiter.reset()
+
+    alembic_cfg = Config(str(REPO_ROOT / "backend" / "alembic.ini"))
+    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    command.upgrade(alembic_cfg, "head")
+    configure_database(db_url)
+
+    with TestClient(create_app()) as client:
+        # REQUIRE_API_KEY=true with empty key fails closed (503).
+        no_key_cfg = client.post(
+            "/api/v1/readings",
+            json={"device_id": "node-sec", "voltage": 230.0},
+        )
+        assert no_key_cfg.status_code == 503
+
+    monkeypatch.setenv("GRIDGUARD_API_KEY", "hardening-secret-key")
+    get_settings.cache_clear()
+    rate_limiter.reset()
+
+    with TestClient(create_app()) as client:
+        # Protected reads require X-API-Key when REQUIRE_API_KEY_FOR_READS=true.
+        assert client.get("/api/v1/devices").status_code == 401
+        headers = {"X-API-Key": "hardening-secret-key"}
+        assert client.get("/api/v1/devices", headers=headers).status_code == 200
+
+        # Proxy header rate limiting isolates different X-Real-IP clients.
+        for _ in range(2):
+            r_ip1 = client.post(
+                "/api/v1/ml/predict",
+                headers={**headers, "X-Real-IP": "10.0.0.1"},
+                json={"voltage": 230.0, "current": 0.1, "power": 15.0, "frequency": 50.0, "pf": 0.65},
+            )
+            assert r_ip1.status_code == 200
+        assert (
+            client.post(
+                "/api/v1/ml/predict",
+                headers={**headers, "X-Real-IP": "10.0.0.1"},
+                json={"voltage": 230.0},
+            ).status_code
+            == 429
+        )
+        assert (
+            client.post(
+                "/api/v1/ml/predict",
+                headers={**headers, "X-Real-IP": "10.0.0.2"},
+                json={"voltage": 230.0},
+            ).status_code
+            == 200
+        )
+
+        # Single glitched out-of-range item in batch is stored as OUT_OF_RANGE (not HTTP 422).
+        rate_limiter.reset()
+        batch_oor = client.post(
+            "/api/v1/readings/batch",
+            headers=headers,
+            json={
+                "device_id": "node-reboot",
+                "readings": [
+                    {
+                        "seq": 1,
+                        "uptime_ms": 2000,
+                        "timestamp": "2026-12-09T10:00:00Z",
+                        "ok": True,
+                        "voltage": 230.0,
+                        "current": 0.2,
+                        "power": 30.0,
+                        "frequency": 50.0,
+                        "pf": 0.65,
+                    },
+                    {
+                        "seq": 2,
+                        "uptime_ms": 4000,
+                        "timestamp": "2026-12-09T10:00:02Z",
+                        "ok": True,
+                        "voltage": 650.0,
+                        "current": 0.2,
+                        "power": 30.0,
+                        "frequency": 50.0,
+                        "pf": 0.65,
+                    },
+                ],
+            },
+        )
+        assert batch_oor.status_code == 201
+        assert batch_oor.json()["accepted"] == 2
+
+        # Post-reboot session (>5 min later) with same seq=1, uptime_ms=2000 must NOT collide.
+        reboot_batch = client.post(
+            "/api/v1/readings/batch",
+            headers=headers,
+            json={
+                "device_id": "node-reboot",
+                "readings": [
+                    {
+                        "seq": 1,
+                        "uptime_ms": 2000,
+                        "timestamp": "2026-12-09T10:20:00Z",
+                        "ok": True,
+                        "voltage": 231.0,
+                        "current": 0.2,
+                        "power": 31.0,
+                        "frequency": 50.0,
+                        "pf": 0.67,
+                    }
+                ],
+            },
+        )
+        assert reboot_batch.status_code == 201
+        assert reboot_batch.json()["accepted"] == 1
+
+        history = client.get("/api/v1/readings/history?device_id=node-reboot", headers=headers).json()
+        assert len(history) == 3
+        assert any(r["data_quality"] == "OUT_OF_RANGE" for r in history)
+        rate_limiter.reset()
+        assert client.post("/api/v1/ml/reload", headers=headers).status_code == 200
+        assert client.get("/api/v1/ml/predictions/recent?device_id=node-reboot", headers=headers).status_code == 200

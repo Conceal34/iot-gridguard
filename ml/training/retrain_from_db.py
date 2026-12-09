@@ -42,6 +42,7 @@ def retrain_from_database(
     include_raw_dir: Path | None = REPO_ROOT / "data" / "raw",
     contamination: float = 0.01,
     model_version: str | None = None,
+    balance_regimes: bool = False,
 ) -> dict[str, Any]:
     """Export DB telemetry, run Phase 2 cleaning + features, and retrain Model B."""
     db_url = database_url or get_settings().database_url
@@ -66,6 +67,7 @@ def retrain_from_database(
         features_csv=features_out,
         contamination=contamination,
         model_version=model_version,
+        balance_regimes=balance_regimes,
     )
     return {
         "cleaning_summary": summary.to_dict(),
@@ -106,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", type=str, default=None)
     parser.add_argument("--no-raw-csv", action="store_true")
     parser.add_argument("--reevaluate", action="store_true")
+    parser.add_argument("--balance-regimes", action="store_true")
     args = parser.parse_args(argv)
 
     result = retrain_from_database(
@@ -113,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         include_raw_dir=None if args.no_raw_csv else (REPO_ROOT / "data" / "raw"),
         contamination=args.contamination,
         model_version=args.version,
+        balance_regimes=args.balance_regimes,
     )
     tr = result["training_result"]
     print(

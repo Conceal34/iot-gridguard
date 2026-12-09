@@ -24,6 +24,16 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - 60.0
         with self._lock:
+            # Periodically prune stale buckets to prevent unbounded key growth.
+            if len(self._hits) > 256:
+                stale_keys = [
+                    key
+                    for key, dq in self._hits.items()
+                    if key != client_key and (not dq or dq[-1] < cutoff)
+                ]
+                for key in stale_keys:
+                    del self._hits[key]
+
             bucket = self._hits[client_key]
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
@@ -42,10 +52,20 @@ class SlidingWindowRateLimiter:
 rate_limiter = SlidingWindowRateLimiter()
 
 
+def _extract_client_ip(request: Request) -> str:
+    """Resolve client IP, honoring reverse-proxy forwarding headers when present."""
+    x_real_ip = request.headers.get("X-Real-IP")
+    if x_real_ip and x_real_ip.strip():
+        return x_real_ip.strip()
+    x_forwarded_for = request.headers.get("X-Forwarded-For")
+    if x_forwarded_for and x_forwarded_for.strip():
+        return x_forwarded_for.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 def enforce_rate_limit(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> None:
     """FastAPI dependency enforcing per-IP sliding-window rate limits."""
-    client_host = request.client.host if request.client else "unknown"
-    rate_limiter.check(client_host, settings.rate_limit_per_minute)
+    rate_limiter.check(_extract_client_ip(request), settings.rate_limit_per_minute)

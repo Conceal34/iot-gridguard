@@ -98,11 +98,11 @@ export const apiClient = {
   getRecentPredictions: (limit = 25) =>
     requestJson<InferenceSummaryOut[]>(`/ml/predictions/recent?limit=${limit}`),
   predictProbe: (payload: {
-    voltage: number;
-    current: number;
-    power: number;
-    frequency: number;
-    power_factor: number;
+    voltage: number | null;
+    current: number | null;
+    power: number | null;
+    frequency: number | null;
+    power_factor: number | null;
   }) =>
     requestJson<MLPredictOut>("/ml/predict", {
       method: "POST",

@@ -2,14 +2,16 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gridguard}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME}
       POSTGRES_DB: ${POSTGRES_DB:-gridguard}
     volumes:
       - gridguard_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gridguard} -d ${POSTGRES_DB:-gridguard}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-gridguard}\" -d \"$${POSTGRES_DB:-gridguard}\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -24,11 +26,11 @@ services:
     env_file:
       - path: ../.env
         required: false
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gridguard}:${POSTGRES_PASSWORD:-CHANGE_ME}@db:5432/${POSTGRES_DB:-gridguard}
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - ../ml/models/artifacts:/app/ml/models/artifacts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 15s
@@ -62,6 +64,7 @@ services:
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/certbot:/var/www/certbot:ro
     networks:
       - gridguard_net
 

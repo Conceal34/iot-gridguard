@@ -57,8 +57,12 @@ def train_random_forest(
             "class_counts": counts.to_dict(),
         }
 
+    # Filter out sparse classes below `min_samples_per_class` before chronological split.
+    labeled_df = labeled_df[labeled_df["event_label"].isin(valid_classes.index)].copy()
+    counts = labeled_df["event_label"].value_counts()
+
     if "timestamp" in labeled_df.columns:
-        labeled_df["timestamp"] = pd.to_datetime(labeled_df["timestamp"], utc=True, errors="coerce")
+        labeled_df["timestamp"] = pd.to_datetime(labeled_df["timestamp"], format="mixed", utc=True, errors="coerce")
         labeled_df = labeled_df.dropna(subset=["timestamp"]).sort_values("timestamp").reset_index(drop=True)
 
     prepared = _prepare_feature_frame(labeled_df, IF_FEATURE_COLUMNS)

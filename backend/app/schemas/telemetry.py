@@ -17,13 +17,13 @@ class ReadingItemIn(BaseModel):
     uptime_ms: int | None = Field(default=None, ge=0)
     ok: bool = True
     event: str | None = Field(default=None, max_length=64)
-    voltage: float | None = Field(default=None, ge=0.0, le=500.0)
-    current: float | None = Field(default=None, ge=0.0, le=200.0)
-    power: float | None = Field(default=None, ge=0.0, le=50000.0)
-    energy: float | None = Field(default=None, ge=0.0)
-    frequency: float | None = Field(default=None, ge=0.0, le=100.0)
-    pf: float | None = Field(default=None, ge=0.0, le=1.0)
-    power_factor: float | None = Field(default=None, ge=0.0, le=1.0)
+    voltage: float | None = None
+    current: float | None = None
+    power: float | None = None
+    energy: float | None = None
+    frequency: float | None = None
+    pf: float | None = None
+    power_factor: float | None = None
     event_label: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
@@ -113,6 +113,10 @@ class FeatureContributionOut(BaseModel):
     baseline_mean: float
     z_score: float
     direction: str
+    display_name: str | None = None
+    unit: str | None = None
+    regime: str | None = None
+    score_delta: float | None = None
 
 
 class AnomalyEventOut(BaseModel):
@@ -189,20 +193,33 @@ class AnalyticsSummaryOut(BaseModel):
 class MLPredictIn(BaseModel):
     """Direct ML inference request payload."""
 
-    device_id: str = "manual-probe"
+    device_id: str = Field(default="manual-probe", max_length=64)
     ok: bool = True
-    event: str | None = None
-    data_quality: str = "VALID"
+    event: str | None = Field(default=None, max_length=64)
+    data_quality: str = Field(default="VALID", max_length=32)
     voltage: float | None = Field(default=None, ge=0.0, le=500.0)
     current: float | None = Field(default=None, ge=0.0, le=200.0)
     power: float | None = Field(default=None, ge=0.0, le=50000.0)
     frequency: float | None = Field(default=None, ge=0.0, le=100.0)
+    pf: float | None = Field(default=None, ge=0.0, le=1.0)
     power_factor: float | None = Field(default=None, ge=0.0, le=1.0)
     w10s_voltage_std: float | None = None
     w10s_power_mean: float | None = None
     w10s_power_std: float | None = None
     w10s_voltage_roc: float | None = None
     w10s_power_roc: float | None = None
+    w10s_current_mean: float | None = None
+    w10s_current_roc: float | None = None
+    w30s_power_mean: float | None = None
+    w30s_current_mean: float | None = None
+    power_roc_1step: float | None = None
+    current_roc_1step: float | None = None
+
+    @model_validator(mode="after")
+    def _normalize_pf(self) -> MLPredictIn:
+        if self.power_factor is None and self.pf is not None:
+            self.power_factor = self.pf
+        return self
 
 
 class MLPredictOut(BaseModel):

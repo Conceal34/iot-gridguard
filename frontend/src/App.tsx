@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import {
   Activity,
@@ -32,7 +32,11 @@ import type {
   MLStatusOut,
   ReadingOut,
 } from "./types/api";
-import { ensureNotificationPermission, notifyFaultIfNew } from "./utils/notifications";
+import {
+  checkNotificationPermission,
+  ensureNotificationPermission,
+  notifyFaultsBatch,
+} from "./utils/notifications";
 
 type PageKey = "overview" | "live" | "analytics" | "anomalies" | "devices" | "ml";
 
@@ -72,54 +76,72 @@ export function App() {
   const [devices, setDevices] = useState<DeviceSummaryOut[]>([]);
   const [mlStatus, setMlStatus] = useState<MLStatusOut | null>(null);
   const [predictions, setPredictions] = useState<InferenceSummaryOut[]>([]);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
     localStorage.setItem("gg_theme", darkMode ? "dark" : "light");
   }, [darkMode]);
 
-  const fetchAll = useCallback(async () => {
-    setError(null);
-    try {
-      const startTime = computeStartIso(windowKey);
-      const [hRes, devRes, anomRes, sumRes, histRes, mlRes, predRes] = await Promise.all([
-        apiClient.getHealth(),
-        apiClient.getDevices(),
-        apiClient.getAnomalies(undefined, 100),
-        apiClient.getAnalyticsSummary(),
-        apiClient.getReadingsHistory({ start_time: startTime, limit: 300 }),
-        apiClient.getMLStatus(),
-        apiClient.getRecentPredictions(25),
-      ]);
+  useEffect(() => {
+    void checkNotificationPermission().then(setNotificationsEnabled);
+  }, []);
 
-      setHealth(hRes);
-      setDevices(devRes);
-      setAnomalies(anomRes);
-      setSummary(sumRes);
-      setHistory(histRes);
-      setMlStatus(mlRes);
-      setPredictions(predRes);
-
-      if (anomRes.length > 0) {
-        await notifyFaultIfNew(anomRes[0]);
-      }
-
+  const fetchAll = useCallback(
+    async (manual = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (manual) setLoading(true);
+      setError(null);
       try {
-        const latestRes = await apiClient.getLatestReading();
-        setLatest(latestRes);
-      } catch (err) {
-        if (err instanceof Error && err.message.startsWith("HTTP 404")) {
-          setLatest(null);
-        } else {
-          throw err;
+        const startTime = computeStartIso(windowKey);
+        const [hRes, devRes, anomRes] = await Promise.all([
+          apiClient.getHealth(),
+          apiClient.getDevices(),
+          apiClient.getAnomalies(undefined, 100),
+        ]);
+
+        setHealth(hRes);
+        setDevices(devRes);
+        setAnomalies(anomRes);
+
+        if (!mobileMode) {
+          const [sumRes, histRes, mlRes, predRes] = await Promise.all([
+            apiClient.getAnalyticsSummary(),
+            apiClient.getReadingsHistory({ start_time: startTime, limit: 300 }),
+            apiClient.getMLStatus(),
+            apiClient.getRecentPredictions(25),
+          ]);
+          setSummary(sumRes);
+          setHistory(histRes);
+          setMlStatus(mlRes);
+          setPredictions(predRes);
         }
+
+        if (anomRes.length > 0) {
+          await notifyFaultsBatch(anomRes);
+        }
+
+        try {
+          const latestRes = await apiClient.getLatestReading();
+          setLatest(latestRes);
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith("HTTP 404")) {
+            setLatest(null);
+          } else {
+            throw err;
+          }
+        }
+      } catch (err) {
+        setHealth(null);
+        setError(err instanceof Error ? err.message : "Failed to reach GridGuard backend");
+      } finally {
+        inFlightRef.current = false;
+        setLoading(false);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reach GridGuard backend");
-    } finally {
-      setLoading(false);
-    }
-  }, [windowKey]);
+    },
+    [windowKey, mobileMode]
+  );
 
   useEffect(() => {
     void fetchAll();
@@ -243,7 +265,7 @@ export function App() {
               )}
               <button
                 type="button"
-                onClick={() => void fetchAll()}
+                onClick={() => void fetchAll(true)}
                 title="Refresh now"
                 className="rounded-lg border border-slate-300 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
               >

@@ -203,3 +203,56 @@ def test_end_to_end_gateway_with_mock_and_faults(tmp_path: Path) -> None:
     assert all(row["timestamp_utc"] for row in rows)
     assert all(row["data_quality"] in {"VALID", "SENSOR_ERROR", "MALFORMED"} for row in rows)
     assert all(row["source_mode"] == "mock" for row in rows)
+
+
+def test_gateway_mode_a_backend_forwarding_dedup_and_retry(tmp_path: Path) -> None:
+    from app.backend_client import BackendBatchForwarder
+
+    csv_path = tmp_path / "mode_a.csv"
+    terminal_buf = io.StringIO()
+    sent_payloads: list[tuple[str, dict, str]] = []
+    attempts = {"n": 0}
+
+    def fake_post(url: str, payload: dict, api_key: str, _timeout: float) -> tuple[int, dict]:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("Simulated backend outage")
+        sent_payloads.append((url, payload, api_key))
+        return 201, {"accepted": len(payload["readings"]), "duplicates_ignored": 0}
+
+    forwarder = BackendBatchForwarder(
+        backend_url="http://127.0.0.1:8000",
+        api_key="test-gw-key",
+        batch_size=3,
+        event_label="normal_idle",
+        post_fn=fake_post,
+    )
+    reader = MockSerialReader(interval_s=0.001, inject_faults=True, seed=7)
+
+    with CsvDataLogger(csv_path) as csv_logger:
+        stats = run_gateway(
+            reader=reader,
+            csv_logger=csv_logger,
+            max_records=10,
+            output_stream=terminal_buf,
+            forwarder=forwarder,
+        )
+
+    assert stats.total_records_logged == 10
+    assert forwarder.failed_flushes == 1
+    assert forwarder.batches_sent >= 1
+    forwarded_count = sum(len(p[1]["readings"]) for p in sent_payloads)
+    assert forwarded_count == stats.total_records_logged - stats.malformed_lines
+    assert sent_payloads[0][0].endswith("/api/v1/readings/batch")
+    assert sent_payloads[0][2] == "test-gw-key"
+    assert sent_payloads[0][1]["readings"][0]["event_label"] == "normal_idle"
+
+    # Re-enqueuing an identical validated record must be suppressed by gateway dedup.
+    dup_rec = ReadingValidator().validate(
+        parse_serial_line(
+            '{"device_id":"gridguard-node-1","seq":999,"uptime_ms":999000,"ok":true,"voltage":230.0}'
+        ).reading
+    )
+    assert forwarder.enqueue(dup_rec) is True
+    assert forwarder.enqueue(dup_rec) is False
+    assert forwarder.duplicates_ignored >= 1

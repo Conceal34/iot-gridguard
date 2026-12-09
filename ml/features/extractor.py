@@ -110,7 +110,7 @@ def extract_rolling_features(
         return cleaned_df.copy()
 
     df = cleaned_df.copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="mixed", utc=True)
 
     parts = [
         _extract_device_features(group, active_config)

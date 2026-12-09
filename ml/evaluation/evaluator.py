@@ -57,7 +57,7 @@ def compute_detection_latency_seconds(
         return None
 
     if timestamps is not None and not timestamps.isna().any():
-        ts = pd.to_datetime(timestamps, utc=True)
+        ts = pd.to_datetime(timestamps, format="mixed", utc=True)
         times = (ts - ts.iloc[0]).dt.total_seconds().to_numpy(dtype=float)
     else:
         times = np.arange(len(y_true), dtype=float)
@@ -200,7 +200,12 @@ def write_evaluation_report(
 ) -> None:
     """Write Markdown evaluation report and optional JSON metrics artifact."""
     generated_at = datetime.now(timezone.utc).isoformat()
-    status_badge = "EXPERIMENTAL (Insufficient Real Data)" if metrics.experimental else "VERIFIED"
+    if metrics.experimental:
+        status_badge = "EXPERIMENTAL (Insufficient Real Data)"
+    elif metrics.labeled_anomalies_in_test == 0:
+        status_badge = "UNLABELED BASELINE (Sufficient Volume, No Fault Labels in Test)"
+    else:
+        status_badge = "VERIFIED"
 
     lines = [
         "# GridGuard ML Model Evaluation Report",

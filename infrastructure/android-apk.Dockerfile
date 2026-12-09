@@ -1,3 +1,14 @@
+FROM node:20-alpine AS web-build
+
+ARG VITE_API_BASE_URL=/api/v1
+ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+
+WORKDIR /workspace/frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build && npx cap sync android
+
 FROM eclipse-temurin:17-jdk AS android-builder
 
 ARG CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
@@ -16,9 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-c
     && sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
 WORKDIR /workspace/frontend
-COPY frontend/node_modules/@capacitor/android /workspace/frontend/node_modules/@capacitor/android
-COPY frontend/node_modules/@capacitor/local-notifications /workspace/frontend/node_modules/@capacitor/local-notifications
-COPY frontend/android /workspace/frontend/android
+COPY --from=web-build /workspace/frontend/node_modules/@capacitor/android /workspace/frontend/node_modules/@capacitor/android
+COPY --from=web-build /workspace/frontend/node_modules/@capacitor/local-notifications /workspace/frontend/node_modules/@capacitor/local-notifications
+COPY --from=web-build /workspace/frontend/android /workspace/frontend/android
 
 WORKDIR /workspace/frontend/android
 RUN chmod +x ./gradlew \

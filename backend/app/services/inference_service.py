@@ -6,6 +6,7 @@ from datetime import timedelta, timezone
 import json
 import logging
 from pathlib import Path
+import threading
 from typing import Any
 
 import numpy as np
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _engine_cache: GridGuardInferenceEngine | None = None
 _engine_paths: tuple[str, str] | None = None
+_engine_lock = threading.Lock()
 
 
 def get_inference_engine() -> GridGuardInferenceEngine:
@@ -28,43 +30,51 @@ def get_inference_engine() -> GridGuardInferenceEngine:
     global _engine_cache, _engine_paths
     settings = get_settings()
     paths = (settings.if_model_path, settings.rf_model_path)
-    if _engine_cache is None or _engine_paths != paths:
-        if_path = Path(settings.if_model_path) if settings.if_model_path else None
-        rf_path = Path(settings.rf_model_path) if settings.rf_model_path else None
-        _engine_cache = GridGuardInferenceEngine(if_model_path=if_path, rf_model_path=rf_path)
-        _engine_paths = paths
-    return _engine_cache
+    with _engine_lock:
+        if _engine_cache is None or _engine_paths != paths:
+            if_path = Path(settings.if_model_path) if settings.if_model_path else None
+            rf_path = Path(settings.rf_model_path) if settings.rf_model_path else None
+            _engine_cache = GridGuardInferenceEngine(if_model_path=if_path, rf_model_path=rf_path)
+            _engine_paths = paths
+        return _engine_cache
 
 
 def reset_inference_engine_cache() -> None:
     """Clear cached inference engine (used when models are reloaded or in tests)."""
     global _engine_cache, _engine_paths
-    _engine_cache = None
-    _engine_paths = None
+    with _engine_lock:
+        _engine_cache = None
+        _engine_paths = None
+
+
+def _upsert_model_version(db: Session, bundle: dict[str, Any] | None, artifact_path: str) -> bool:
+    if bundle is None:
+        return False
+    version = str(bundle["model_version"])
+    existing = db.scalar(select(ModelVersion).where(ModelVersion.model_version == version))
+    if existing is not None:
+        return False
+    db.add(
+        ModelVersion(
+            model_name=str(bundle.get("model_type", "UnknownModel")),
+            model_version=version,
+            experimental=bool(bundle.get("experimental", True)),
+            training_samples=int(bundle.get("training_samples", 0)),
+            metrics_json=json.dumps(bundle.get("hyperparameters", {})),
+            artifact_path=artifact_path,
+        )
+    )
+    return True
 
 
 def sync_model_versions(db: Session) -> None:
     """Record active ML model metadata into `model_versions` if not already present."""
     engine = get_inference_engine()
-    if engine.if_bundle is None:
-        return
-
-    version = str(engine.if_bundle["model_version"])
-    existing = db.scalar(select(ModelVersion).where(ModelVersion.model_version == version))
-    if existing is not None:
-        return
-
-    db.add(
-        ModelVersion(
-            model_name=str(engine.if_bundle.get("model_type", "IsolationForest")),
-            model_version=version,
-            experimental=bool(engine.if_bundle.get("experimental", True)),
-            training_samples=int(engine.if_bundle.get("training_samples", 0)),
-            metrics_json=json.dumps(engine.if_bundle.get("hyperparameters", {})),
-            artifact_path=get_settings().if_model_path,
-        )
-    )
-    db.commit()
+    settings = get_settings()
+    added_if = _upsert_model_version(db, engine.if_bundle, settings.if_model_path)
+    added_rf = _upsert_model_version(db, engine.rf_bundle, settings.rf_model_path)
+    if added_if or added_rf:
+        db.commit()
 
 
 def _enrich_with_window_context(db: Session, reading: SensorReading) -> dict[str, Any]:
@@ -89,10 +99,13 @@ def _enrich_with_window_context(db: Session, reading: SensorReading) -> dict[str
 
     cutoff_10s = ts - timedelta(seconds=10)
     w10 = []
+    valid_history = []
     for h in history:
         hts = h.timestamp.replace(tzinfo=timezone.utc) if h.timestamp.tzinfo is None else h.timestamp
-        if hts >= cutoff_10s and h.voltage is not None and h.power is not None:
-            w10.append((hts, h.voltage, h.current or 0.0, h.power))
+        if h.voltage is not None and h.power is not None:
+            valid_history.append((hts, h.voltage, h.current or 0.0, h.power))
+            if hts > cutoff_10s:
+                w10.append((hts, h.voltage, h.current or 0.0, h.power))
 
     payload: dict[str, Any] = {
         "device_id": reading.device_id,
@@ -106,9 +119,18 @@ def _enrich_with_window_context(db: Session, reading: SensorReading) -> dict[str
         "power_factor": reading.power_factor,
     }
 
+    if len(valid_history) >= 2:
+        prev_ts, _pv, prev_c, prev_p = valid_history[-2]
+        cur_ts, _cv, cur_c, cur_p = valid_history[-1]
+        dt_1 = (cur_ts - prev_ts).total_seconds()
+        if dt_1 > 0.0:
+            payload["current_roc_1step"] = float((cur_c - prev_c) / dt_1)
+            payload["power_roc_1step"] = float((cur_p - prev_p) / dt_1)
+
     if len(w10) >= 2:
         dt_10 = max(0.001, (w10[-1][0] - w10[0][0]).total_seconds())
         payload["w10s_voltage_std"] = float(np.std([x[1] for x in w10]))
+        payload["w10s_current_mean"] = float(np.mean([x[2] for x in w10]))
         payload["w10s_power_mean"] = float(np.mean([x[3] for x in w10]))
         payload["w10s_power_std"] = float(np.std([x[3] for x in w10]))
         payload["w10s_voltage_roc"] = float((w10[-1][1] - w10[0][1]) / dt_10)

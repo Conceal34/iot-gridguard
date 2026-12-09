@@ -1,0 +1,11 @@
+timestamp_utc,device_id,seq,uptime_ms,ok,event,voltage,current,power,energy,frequency,power_factor,data_quality,validation_notes,source_mode,event_label
+2026-12-09T17:27:01.227611+00:00,gridguard-node-1,1391,2912757,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:03.237564+00:00,gridguard-node-1,1392,2914768,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:05.247571+00:00,gridguard-node-1,1393,2916778,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:07.257673+00:00,gridguard-node-1,1394,2918788,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:09.267589+00:00,gridguard-node-1,1395,2920798,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:11.296611+00:00,gridguard-node-1,1396,2922827,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:13.306568+00:00,gridguard-node-1,1397,2924837,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:15.316582+00:00,gridguard-node-1,1398,2926847,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:17.326518+00:00,gridguard-node-1,1399,2928857,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error
+2026-12-09T17:27:19.336580+00:00,gridguard-node-1,1400,2930867,False,pzem_read_error,,,,,,,SENSOR_ERROR,pzem_read_error,serial,sensor_error

@@ -83,6 +83,19 @@ def auto_detect_port(preferred_port: str | None = None) -> str | None:
     return None
 
 
+def _open_serial_no_dtr(port: str, baudrate: int, timeout: float) -> serial.Serial:
+    """Open serial port without asserting DTR/RTS so ESP32 does not hard-reset on attach."""
+    conn = serial.Serial()
+    conn.port = port
+    conn.baudrate = baudrate
+    conn.timeout = timeout
+    conn.dtr = False
+    conn.rts = False
+    conn.open()
+    conn.reset_input_buffer()
+    return conn
+
+
 class ESP32SerialReader:
     """Continuously read lines from an ESP32 over USB serial with auto-reconnection."""
 
@@ -96,7 +109,7 @@ class ESP32SerialReader:
         reconnect_initial_s: float = 1.0,
         reconnect_max_s: float = 10.0,
         stop_event: threading.Event | None = None,
-        serial_factory=serial.Serial,
+        serial_factory=_open_serial_no_dtr,
         port_detector=auto_detect_port,
     ) -> None:
         self.configured_port = port

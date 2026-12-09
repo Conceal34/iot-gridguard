@@ -14,20 +14,35 @@ import threading
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from app.data_logger import CsvDataLogger, default_csv_path  # noqa: E402
-from app.parser import parse_serial_line  # noqa: E402
-from app.serial_reader import (  # noqa: E402
-    ESP32SerialReader,
-    MockSerialReader,
-    SerialLineSource,
-    list_serial_ports,
-)
-from app.validator import (  # noqa: E402
-    ReadingValidator,
-    ValidatedRecord,
-    build_malformed_record,
-)
+    from app.backend_client import BackendBatchForwarder  # noqa: E402
+    from app.data_logger import CsvDataLogger, default_csv_path  # noqa: E402
+    from app.parser import parse_serial_line  # noqa: E402
+    from app.serial_reader import (  # noqa: E402
+        ESP32SerialReader,
+        MockSerialReader,
+        SerialLineSource,
+        list_serial_ports,
+    )
+    from app.validator import (  # noqa: E402
+        ReadingValidator,
+        ValidatedRecord,
+        build_malformed_record,
+    )
+else:
+    from .backend_client import BackendBatchForwarder
+    from .data_logger import CsvDataLogger, default_csv_path
+    from .parser import parse_serial_line
+    from .serial_reader import (
+        ESP32SerialReader,
+        MockSerialReader,
+        SerialLineSource,
+        list_serial_ports,
+    )
+    from .validator import (
+        ReadingValidator,
+        ValidatedRecord,
+        build_malformed_record,
+    )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_DIR = Path(__file__).resolve().parents[1]
@@ -120,62 +135,69 @@ def run_gateway(
     max_records: int | None = None,
     log_diagnostics: bool = False,
     output_stream=None,
+    forwarder: BackendBatchForwarder | None = None,
 ) -> GatewayStats:
-    """Process lines from `reader`, validate, print live output, and log to CSV."""
+    """Process lines from `reader`, validate, print live output, log to CSV, and optionally forward."""
     active_validator = validator or ReadingValidator()
     out = output_stream or sys.stdout
     stats = GatewayStats()
 
-    for line in reader.iter_lines():
-        stats.lines_read += 1
-        parsed = parse_serial_line(line)
+    try:
+        for line in reader.iter_lines():
+            stats.lines_read += 1
+            parsed = parse_serial_line(line)
 
-        if parsed.kind == "empty":
-            continue
+            if parsed.kind == "empty":
+                continue
 
-        if parsed.kind == "diagnostic":
-            stats.diagnostic_lines += 1
-            if log_diagnostics:
-                logger.info("ESP32 diagnostic: %s", parsed.raw_line)
+            if parsed.kind == "diagnostic":
+                stats.diagnostic_lines += 1
+                if log_diagnostics:
+                    logger.info("ESP32 diagnostic: %s", parsed.raw_line)
+                else:
+                    logger.debug("ESP32 diagnostic: %s", parsed.raw_line)
+                continue
+
+            if parsed.kind == "malformed" or parsed.reading is None:
+                stats.malformed_lines += 1
+                err_msg = parsed.error or "Unknown parse error"
+                logger.warning("Malformed serial line (%s): %r", err_msg, parsed.raw_line)
+                record = build_malformed_record(err_msg, source_mode=reader.source_mode)
+                csv_logger.write(record)
+                print(format_terminal_record(record), file=out, flush=True)
             else:
-                logger.debug("ESP32 diagnostic: %s", parsed.raw_line)
-            continue
+                record = active_validator.validate(parsed.reading, source_mode=reader.source_mode)
+                csv_logger.write(record)
+                if forwarder is not None:
+                    forwarder.enqueue(record)
+                print(format_terminal_record(record), file=out, flush=True)
 
-        if parsed.kind == "malformed" or parsed.reading is None:
-            stats.malformed_lines += 1
-            err_msg = parsed.error or "Unknown parse error"
-            logger.warning("Malformed serial line (%s): %r", err_msg, parsed.raw_line)
-            record = build_malformed_record(err_msg, source_mode=reader.source_mode)
-            csv_logger.write(record)
-            print(format_terminal_record(record), file=out, flush=True)
-        else:
-            record = active_validator.validate(parsed.reading, source_mode=reader.source_mode)
-            csv_logger.write(record)
-            print(format_terminal_record(record), file=out, flush=True)
+                if record.data_quality == "VALID":
+                    stats.valid_records += 1
+                elif record.data_quality == "SENSOR_ERROR":
+                    stats.sensor_errors += 1
+                    logger.warning("PZEM sensor read error reported by %s", record.device_id)
+                elif record.data_quality == "OUT_OF_RANGE":
+                    stats.out_of_range_records += 1
+                    logger.warning(
+                        "Out-of-range reading from %s: %s",
+                        record.device_id,
+                        record.validation_notes,
+                    )
+                else:
+                    stats.invalid_records += 1
+                    logger.warning(
+                        "Invalid reading from %s: %s",
+                        record.device_id,
+                        record.validation_notes,
+                    )
 
-            if record.data_quality == "VALID":
-                stats.valid_records += 1
-            elif record.data_quality == "SENSOR_ERROR":
-                stats.sensor_errors += 1
-                logger.warning("PZEM sensor read error reported by %s", record.device_id)
-            elif record.data_quality == "OUT_OF_RANGE":
-                stats.out_of_range_records += 1
-                logger.warning(
-                    "Out-of-range reading from %s: %s",
-                    record.device_id,
-                    record.validation_notes,
-                )
-            else:
-                stats.invalid_records += 1
-                logger.warning(
-                    "Invalid reading from %s: %s",
-                    record.device_id,
-                    record.validation_notes,
-                )
-
-        if max_records is not None and stats.total_records_logged >= max_records:
-            reader.stop()
-            break
+            if max_records is not None and stats.total_records_logged >= max_records:
+                reader.stop()
+                break
+    finally:
+        if forwarder is not None:
+            forwarder.flush(force=True)
 
     return stats
 
@@ -263,6 +285,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable debug logging and print ESP32 diagnostic serial lines.",
     )
+    parser.add_argument(
+        "--backend-url",
+        default=os.environ.get("GRIDGUARD_BACKEND_URL", ""),
+        help="Optional backend base or batch endpoint URL to forward serial readings (Mode A).",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("GRIDGUARD_API_KEY", ""),
+        help="Optional X-API-Key header for backend forwarding.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=5,
+        help="Batch size when forwarding serial readings to backend (default: 5).",
+    )
+    parser.add_argument(
+        "--event-label",
+        default=None,
+        help="Optional controlled experiment label attached to forwarded readings.",
+    )
     return parser
 
 
@@ -305,6 +348,16 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_signal)
 
+    forwarder: BackendBatchForwarder | None = None
+    if args.backend_url and args.backend_url.strip():
+        forwarder = BackendBatchForwarder(
+            backend_url=args.backend_url,
+            api_key=args.api_key,
+            batch_size=args.batch_size,
+            event_label=args.event_label,
+        )
+        logger.info("Mode A forwarding enabled -> %s (batch_size=%d)", forwarder.batch_url, forwarder.batch_size)
+
     try:
         with CsvDataLogger(csv_path) as csv_logger:
             stats = run_gateway(
@@ -312,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
                 csv_logger=csv_logger,
                 max_records=args.max_records,
                 log_diagnostics=args.verbose,
+                forwarder=forwarder,
             )
     finally:
         reader.stop()

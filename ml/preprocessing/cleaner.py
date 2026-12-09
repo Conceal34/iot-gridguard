@@ -63,10 +63,16 @@ class CleaningSummary:
 def _normalize_schema(df: pd.DataFrame) -> pd.DataFrame:
     """Map raw gateway CSV columns (`timestamp_utc`, `pf`, etc.) to standard schema."""
     out = df.copy()
-    if "timestamp" not in out.columns and "timestamp_utc" in out.columns:
-        out["timestamp"] = out["timestamp_utc"]
-    if "power_factor" not in out.columns and "pf" in out.columns:
-        out["power_factor"] = out["pf"]
+    if "timestamp_utc" in out.columns:
+        if "timestamp" not in out.columns:
+            out["timestamp"] = out["timestamp_utc"]
+        else:
+            out["timestamp"] = out["timestamp"].fillna(out["timestamp_utc"])
+    if "pf" in out.columns:
+        if "power_factor" not in out.columns:
+            out["power_factor"] = out["pf"]
+        else:
+            out["power_factor"] = out["power_factor"].fillna(out["pf"])
     if "event_label" not in out.columns:
         out["event_label"] = pd.NA
     if "data_quality" not in out.columns:
@@ -171,17 +177,26 @@ def clean_telemetry_dataframe(
     df = _normalize_schema(raw_df)
 
     df["device_id"] = df["device_id"].fillna("unknown-device").astype(str).str.strip()
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="mixed", utc=True, errors="coerce")
     invalid_ts_count = int(df["timestamp"].isna().sum())
     df = df.dropna(subset=["timestamp"]).copy()
 
-    # Deduplicate by (device_id, seq, uptime_ms) when present, otherwise (device_id, timestamp).
+    # Deduplicate by (device_id, seq, uptime_ms, 5-min boot bucket) when present so distinct
+    # reboot sessions with reset counters are preserved while Mode A/B overlaps deduplicate.
     if "seq" in df.columns and "uptime_ms" in df.columns and df["seq"].notna().any():
         before_dedup = len(df)
-        has_seq = df["seq"].notna() & df["uptime_ms"].notna()
-        dedup_with_seq = df[has_seq].drop_duplicates(
-            subset=["device_id", "seq", "uptime_ms"], keep="first"
-        )
+        uptime_num = pd.to_numeric(df["uptime_ms"], errors="coerce")
+        has_seq = df["seq"].notna() & uptime_num.notna()
+        with_seq_df = df[has_seq].copy()
+        if not with_seq_df.empty:
+            epoch_s = (with_seq_df["timestamp"] - pd.Timestamp("1970-01-01T00:00:00Z")).dt.total_seconds()
+            boot_epoch_s = epoch_s - (uptime_num[has_seq] / 1000.0)
+            with_seq_df["_boot_bucket"] = (boot_epoch_s / 300.0).round().astype("int64")
+            dedup_with_seq = with_seq_df.drop_duplicates(
+                subset=["device_id", "seq", "uptime_ms", "_boot_bucket"], keep="first"
+            ).drop(columns=["_boot_bucket"])
+        else:
+            dedup_with_seq = with_seq_df
         dedup_no_seq = df[~has_seq].drop_duplicates(
             subset=["device_id", "timestamp"], keep="first"
         )

@@ -9,7 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.rate_limit import enforce_rate_limit
-from backend.app.core.security import verify_api_key
+from backend.app.core.security import verify_api_key, verify_read_api_key
 from backend.app.models.database import get_db
 from backend.app.models.tables import InferenceResult, SensorReading
 from backend.app.schemas.telemetry import (
@@ -78,7 +78,7 @@ def ingest_batch_readings(
     )
 
 
-@router.get("/latest", response_model=LatestReadingOut)
+@router.get("/latest", response_model=LatestReadingOut, dependencies=[Depends(verify_read_api_key)])
 def get_latest_reading(
     device_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -101,7 +101,7 @@ def get_latest_reading(
     )
 
 
-@router.get("/history", response_model=list[ReadingOut])
+@router.get("/history", response_model=list[ReadingOut], dependencies=[Depends(verify_read_api_key)])
 def get_readings_history(
     device_id: str | None = Query(default=None),
     data_quality: str | None = Query(default=None),

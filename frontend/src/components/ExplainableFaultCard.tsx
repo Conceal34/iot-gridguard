@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from "lucide-react";
 import type { AnomalyEventOut } from "../types/api";
 import { formatNum, formatUtcTimestamp, severityBadgeClass } from "../utils/format";
@@ -24,16 +24,34 @@ export function ExplainableFaultCard({
 }: ExplainableFaultCardProps) {
   const [selectedLabel, setSelectedLabel] = useState(event.confirmed_label || PRESET_LABELS[0]);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedLabel(event.confirmed_label || PRESET_LABELS[0]);
+    setSaveError(null);
+  }, [event.id, event.confirmed_label]);
 
   const handleConfirm = async () => {
     if (!onConfirmLabel || !selectedLabel.trim()) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await onConfirmLabel(event.id, selectedLabel.trim());
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? `${err.message} (check X-API-Key in Settings if auth is enabled)`
+          : "Failed to save label"
+      );
     } finally {
       setSaving(false);
     }
   };
+
+  const labelOptions =
+    event.confirmed_label && !PRESET_LABELS.includes(event.confirmed_label)
+      ? [event.confirmed_label, ...PRESET_LABELS]
+      : PRESET_LABELS;
 
   const reading = event.supporting_reading;
 
@@ -143,8 +161,13 @@ export function ExplainableFaultCard({
       {/* Standardized Feature Deviation Attribution */}
       {event.feature_contributions.length > 0 && (
         <div className="mt-3">
-          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Top Feature Deviations vs. Baseline
+          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Top Feature Deviations vs. Baseline</span>
+            {event.feature_contributions[0]?.regime && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] normal-case text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                regime: {event.feature_contributions[0].regime}
+              </span>
+            )}
           </div>
           <div className="space-y-1.5">
             {event.feature_contributions.slice(0, compact ? 3 : 5).map((fc) => {
@@ -155,13 +178,19 @@ export function ExplainableFaultCard({
                   : Math.abs(fc.z_score) >= 1.5
                   ? "bg-amber-500"
                   : "bg-sky-500";
+              const unitSuffix = fc.unit ? ` ${fc.unit}` : "";
               return (
                 <div key={fc.feature} className="text-xs">
-                  <div className="flex justify-between font-mono text-slate-700 dark:text-slate-300">
-                    <span>{fc.feature}</span>
+                  <div className="flex flex-wrap justify-between gap-1 font-mono text-slate-700 dark:text-slate-300">
+                    <span title={fc.feature}>{fc.display_name || fc.feature}</span>
                     <span>
-                      obs {fc.observed} vs base {fc.baseline_mean} (z={fc.z_score >= 0 ? "+" : ""}
-                      {fc.z_score})
+                      obs {fc.observed}{unitSuffix} vs base {fc.baseline_mean}{unitSuffix} (z=
+                      {fc.z_score >= 0 ? "+" : ""}
+                      {fc.z_score}
+                      {fc.score_delta !== undefined && fc.score_delta !== null && fc.score_delta > 0
+                        ? `, +${fc.score_delta.toFixed(4)} risk`
+                        : ""}
+                      )
                     </span>
                   </div>
                   <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
@@ -181,7 +210,7 @@ export function ExplainableFaultCard({
             onChange={(e) => setSelectedLabel(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
           >
-            {PRESET_LABELS.map((lbl) => (
+            {labelOptions.map((lbl) => (
               <option key={lbl} value={lbl}>
                 {lbl}
               </option>
@@ -195,6 +224,7 @@ export function ExplainableFaultCard({
           >
             {saving ? "Saving..." : "Confirm Label"}
           </button>
+          {saveError && <span className="text-xs text-rose-500">{saveError}</span>}
         </div>
       )}
     </div>

@@ -169,3 +169,172 @@ def test_evaluation_metrics_and_detection_latency(tmp_path: Path) -> None:
     assert metrics.false_positive_rate == 0.0
     assert metrics.mean_detection_latency_s == 2.0
     assert cm_png.exists()
+
+
+def test_random_forest_filters_rare_classes_below_threshold(tmp_path: Path) -> None:
+    labeled_csv = _make_featured_csv(tmp_path / "labeled_rare.csv", n_rows=40, include_labels=True)
+    df = pd.read_csv(labeled_csv)
+    df.loc[10:15, "event_label"] = "over_voltage"
+    df.loc[10:15, "voltage"] = 262.0
+    # Inject a sparse 2-row class (< MIN_SAMPLES_PER_CLASS=5) that must be excluded.
+    df.loc[2:3, "event_label"] = "rare_glitch"
+    df.to_csv(labeled_csv, index=False)
+
+    res = train_random_forest(
+        labeled_csv,
+        artifacts_dir=tmp_path / "artifacts",
+        model_version="rf-filtered-v1",
+        cm_plot_path=None,
+    )
+    assert res["trained"] is True
+    assert "rare_glitch" not in res["classes"]
+    assert set(res["classes"]) == {"normal", "over_voltage"}
+
+
+def test_labeled_session_capture_and_readiness_workflow(tmp_path: Path) -> None:
+    from ml.training.collect_labeled_session import (
+        capture_labeled_serial_session,
+        summarize_label_readiness,
+    )
+
+    db_file = tmp_path / "label_test.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    # Create empty sensor_readings table via SQLAlchemy metadata
+    import backend.app.models.tables  # noqa: F401
+    from backend.app.models.database import Base
+    from sqlalchemy import create_engine
+
+    engine = create_engine(db_url, future=True)
+    Base.metadata.create_all(bind=engine)
+
+    labeled_dir = tmp_path / "labeled"
+    csv1 = capture_labeled_serial_session(
+        label="normal_idle",
+        max_records=6,
+        output_dir=labeled_dir,
+        use_mock=True,
+    )
+    assert csv1.exists()
+    df1 = pd.read_csv(csv1)
+    assert len(df1) == 6
+    assert (df1["event_label"] == "normal_idle").all()
+
+    status1 = summarize_label_readiness(database_url=db_url, labeled_dir=labeled_dir)
+    assert status1["class_counts"]["normal_idle"] == 6
+    assert status1["ready_for_random_forest"] is False
+
+    csv2 = capture_labeled_serial_session(
+        label="normal_active_load",
+        max_records=6,
+        output_dir=labeled_dir,
+        use_mock=True,
+    )
+    assert csv2.exists()
+    status2 = summarize_label_readiness(database_url=db_url, labeled_dir=labeled_dir)
+    assert status2["ready_for_random_forest"] is True
+    assert set(status2["ready_classes"]) == {"normal_idle", "normal_active_load"}
+
+
+def test_explanation_includes_deviating_values_and_balance_regimes(tmp_path: Path) -> None:
+    start = datetime(2026, 12, 9, 17, 0, 0, tzinfo=timezone.utc)
+    rng = np.random.default_rng(42)
+    rows = []
+    # Mix 270 idle rows + 60 active rows (40W) across chronological timeline so train_df has both regimes
+    for idx in range(330):
+        is_active = (idx % 6 == 0)
+        v = float(245.0 + rng.normal(0.0, 0.3))
+        i_val = float(0.25 + rng.normal(0.0, 0.01)) if is_active else 0.0
+        p_val = float(40.0 + rng.normal(0.0, 1.0)) if is_active else float(max(0.0, rng.normal(0.1, 0.1)))
+        rows.append(
+            {
+                "timestamp": (start + timedelta(seconds=idx * 2)).isoformat(),
+                "device_id": "gridguard-node-1",
+                "voltage": round(v, 2),
+                "current": round(i_val, 3),
+                "power": round(p_val, 2),
+                "energy": 0.08,
+                "frequency": round(float(50.0 + rng.normal(0.0, 0.05)), 2),
+                "power_factor": 0.65 if is_active else 0.0,
+                "data_quality": "VALID",
+                "w10s_voltage_std": 0.2,
+                "w10s_power_mean": round(p_val, 2),
+                "w10s_power_std": 1.5,
+                "w10s_voltage_roc": 0.0,
+                "w10s_power_roc": 0.0,
+            }
+        )
+    csv_path = tmp_path / "balanced.csv"
+    pd.DataFrame(rows).to_csv(csv_path, index=False)
+
+    res = train_isolation_forest(
+        features_csv=csv_path,
+        artifacts_dir=tmp_path / "artifacts",
+        report_path=tmp_path / "eval.md",
+        metrics_json_path=tmp_path / "metrics.json",
+        contamination=0.01,
+        model_version="iforest-bal-test",
+        balance_regimes=True,
+    )
+    assert res["training_samples"] < 231  # idle was downsampled rather than keeping all idle rows
+
+    engine = GridGuardInferenceEngine(
+        if_model_path=tmp_path / "artifacts" / "isolation_forest_latest.joblib",
+        rf_model_path=None,
+    )
+    outlier = engine.predict_one(
+        {
+            "data_quality": "VALID",
+            "ok": True,
+            "voltage": 245.0,
+            "current": 5.0,
+            "power": 1200.0,
+            "frequency": 50.0,
+            "power_factor": 0.99,
+        }
+    )
+    assert outlier.is_anomaly is True
+    assert "vs base" in outlier.explanation
+    assert "z=" in outlier.explanation
+    assert len(outlier.feature_contributions) >= 1
+    top_fc = outlier.feature_contributions[0]
+    assert top_fc["display_name"] is not None
+    assert "score_delta" in top_fc
+    assert top_fc["regime"] in {"idle", "low_active", "mid_active", "high_active", "global"}
+
+
+def test_random_forest_confidence_in_inference_explanation(tmp_path: Path) -> None:
+    labeled_csv = _make_featured_csv(tmp_path / "rf_conf.csv", n_rows=40, include_labels=True)
+    df = pd.read_csv(labeled_csv)
+    df.loc[8:14, "event_label"] = "over_voltage"
+    df.loc[8:14, "voltage"] = 262.0
+    df.loc[8:14, "current"] = 0.25
+    df.loc[8:14, "power"] = 44.0
+    df.loc[8:14, "w10s_power_mean"] = 44.0
+    df.to_csv(labeled_csv, index=False)
+
+    res = train_random_forest(
+        labeled_csv,
+        artifacts_dir=tmp_path / "artifacts",
+        model_version="rf-conf-v1",
+        cm_plot_path=None,
+    )
+    assert res["trained"] is True
+
+    engine = GridGuardInferenceEngine(
+        if_model_path=None,
+        rf_model_path=tmp_path / "artifacts" / "random_forest_latest.joblib",
+    )
+    pred = engine.predict_one(
+        {
+            "data_quality": "VALID",
+            "ok": True,
+            "voltage": 262.0,
+            "current": 0.25,
+            "power": 44.0,
+            "frequency": 50.0,
+            "power_factor": 0.67,
+        }
+    )
+    assert pred.is_anomaly is True
+    assert "[Random Forest:" in pred.explanation
+    assert "conf)]" in pred.explanation

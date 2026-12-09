@@ -1,13 +1,13 @@
 {
-  "model_version": "iforest-live-v1",
+  "model_version": "iforest-live-v3",
   "experimental": false,
-  "train_samples": 423,
-  "test_samples": 182,
+  "train_samples": 465,
+  "test_samples": 602,
   "labeled_anomalies_in_test": 0,
   "precision": null,
   "recall": null,
   "f1_score": null,
-  "false_positive_rate": 0.044,
+  "false_positive_rate": 0.0,
   "mean_detection_latency_s": null,
   "confusion_matrix": null,
   "notes": "No ground-truth event_label values exist in test split; precision/recall/F1 omitted rather than fabricating synthetic labels.",
@@ -28,8 +28,9 @@
     ],
     "hyperparameters": {
       "n_estimators": 100,
-      "contamination": 0.01,
-      "random_state": 42
+      "contamination": 0.005,
+      "random_state": 42,
+      "balance_regimes": true
     }
   }
 }

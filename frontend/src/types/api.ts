@@ -42,6 +42,10 @@ export interface FeatureContributionOut {
   baseline_mean: number;
   z_score: number;
   direction: string;
+  display_name?: string | null;
+  unit?: string | null;
+  regime?: string | null;
+  score_delta?: number | null;
 }
 
 export interface AnomalyEventOut {

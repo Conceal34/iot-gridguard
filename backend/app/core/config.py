@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_LOCAL_DB
     gridguard_api_key: str = ""
     require_api_key: bool = False
+    require_api_key_for_reads: bool = False
 
     cors_origins: str = "*"
     rate_limit_per_minute: int = 120

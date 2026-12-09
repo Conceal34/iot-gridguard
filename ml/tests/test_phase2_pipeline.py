@@ -173,3 +173,77 @@ def test_phase2_pipeline_exports_csvs_and_report(tmp_path: Path) -> None:
     assert (out_dir / "cleaning_summary.json").exists()
     assert report_path.exists()
     assert "GridGuard Data Quality Report" in report_path.read_text(encoding="utf-8")
+
+
+def test_clean_telemetry_coalesces_db_and_raw_csv_columns() -> None:
+    mixed = pd.DataFrame(
+        [
+            {
+                "timestamp": "2026-12-06 19:00:00.123456",
+                "device_id": "node-1",
+                "seq": 1,
+                "uptime_ms": 1000,
+                "ok": True,
+                "voltage": 245.0,
+                "current": 0.0,
+                "power": 0.0,
+                "energy": 0.01,
+                "frequency": 50.0,
+                "power_factor": 0.0,
+                "data_quality": "VALID",
+            },
+            {
+                "timestamp_utc": "2026-12-06T18:34:47.654321+00:00",
+                "device_id": "node-1",
+                "seq": 2,
+                "uptime_ms": 3000,
+                "ok": "true",
+                "voltage": 246.5,
+                "current": 0.15,
+                "power": 24.0,
+                "energy": 0.01,
+                "frequency": 50.0,
+                "pf": 0.66,
+                "data_quality": "VALID",
+            },
+        ]
+    )
+    cleaned, summary = clean_telemetry_dataframe(mixed)
+    assert summary.invalid_timestamp_rows == 0
+    assert summary.valid_rows == 2
+    assert cleaned["power_factor"].notna().all()
+
+    # Different boot sessions with identical (device_id, seq, uptime_ms) must NOT be collapsed.
+    reboot_mixed = pd.DataFrame(
+        [
+            {
+                "timestamp": "2026-12-06T19:00:00+00:00",
+                "device_id": "node-1",
+                "seq": 1,
+                "uptime_ms": 2000,
+                "ok": True,
+                "voltage": 245.0,
+                "current": 0.0,
+                "power": 0.0,
+                "energy": 0.01,
+                "frequency": 50.0,
+                "power_factor": 0.0,
+            },
+            {
+                "timestamp": "2026-12-09T16:25:00+00:00",
+                "device_id": "node-1",
+                "seq": 1,
+                "uptime_ms": 2000,
+                "ok": True,
+                "voltage": 244.0,
+                "current": 0.0,
+                "power": 0.0,
+                "energy": 0.07,
+                "frequency": 49.9,
+                "power_factor": 0.0,
+            },
+        ]
+    )
+    cleaned_rb, summary_rb = clean_telemetry_dataframe(reboot_mixed)
+    assert summary_rb.duplicates_removed == 0
+    assert summary_rb.output_rows == 2

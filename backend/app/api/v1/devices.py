@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, get_settings
+from backend.app.core.security import verify_read_api_key
 from backend.app.models.database import get_db
 from backend.app.models.tables import Device, DeviceStatus
 from backend.app.schemas.telemetry import DeviceSummaryOut
@@ -42,7 +43,7 @@ def _to_device_summary(device: Device, st: DeviceStatus | None, threshold_s: int
     )
 
 
-@router.get("", response_model=list[DeviceSummaryOut])
+@router.get("", response_model=list[DeviceSummaryOut], dependencies=[Depends(verify_read_api_key)])
 def list_devices(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -59,7 +60,7 @@ def list_devices(
     ]
 
 
-@router.get("/{device_id}/status", response_model=DeviceSummaryOut)
+@router.get("/{device_id}/status", response_model=DeviceSummaryOut, dependencies=[Depends(verify_read_api_key)])
 def get_device_status(
     device_id: str,
     db: Session = Depends(get_db),

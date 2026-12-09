@@ -33,7 +33,15 @@ def compute_analytics_summary(
     end_time: datetime | None = None,
 ) -> AnalyticsSummaryOut:
     """Compute descriptive statistics over persisted `sensor_readings` and `anomaly_events`."""
-    stmt = select(SensorReading)
+    stmt = select(
+        SensorReading.data_quality,
+        SensorReading.voltage,
+        SensorReading.current,
+        SensorReading.power,
+        SensorReading.energy,
+        SensorReading.frequency,
+        SensorReading.power_factor,
+    )
     anom_stmt = select(func.count(AnomalyEvent.id))
 
     if device_id:
@@ -46,7 +54,7 @@ def compute_analytics_summary(
         stmt = stmt.where(SensorReading.timestamp <= end_time)
         anom_stmt = anom_stmt.where(AnomalyEvent.event_timestamp <= end_time)
 
-    rows = list(db.scalars(stmt.order_by(SensorReading.timestamp.asc())).all())
+    rows = db.execute(stmt.order_by(SensorReading.timestamp.asc())).all()
     valid_rows = [r for r in rows if r.data_quality == "VALID"]
     sensor_err_count = sum(1 for r in rows if r.data_quality == "SENSOR_ERROR")
     anomaly_count = int(db.scalar(anom_stmt) or 0)

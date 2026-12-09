@@ -4,6 +4,21 @@ import type { AnomalyEventOut } from "../types/api";
 
 const LAST_NOTIFIED_KEY = "gridguard_last_notified_anomaly_id";
 
+export async function checkNotificationPermission(): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const current = await LocalNotifications.checkPermissions();
+      return current.display === "granted";
+    } catch {
+      return false;
+    }
+  }
+  if (typeof Notification !== "undefined") {
+    return Notification.permission === "granted";
+  }
+  return false;
+}
+
 export async function ensureNotificationPermission(): Promise<boolean> {
   if (Capacitor.isNativePlatform()) {
     try {
@@ -29,41 +44,60 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 }
 
 export async function notifyFaultIfNew(event: AnomalyEventOut): Promise<boolean> {
-  const prevRaw = localStorage.getItem(LAST_NOTIFIED_KEY);
-  const prevId = prevRaw ? Number(prevRaw) : 0;
-  if (event.id <= prevId) {
-    return false;
+  return (await notifyFaultsBatch([event])) > 0;
+}
+
+export async function notifyFaultsBatch(events: AnomalyEventOut[]): Promise<number> {
+  if (events.length === 0) return 0;
+
+  const granted = await checkNotificationPermission();
+  if (!granted) {
+    return 0;
   }
 
-  localStorage.setItem(LAST_NOTIFIED_KEY, String(event.id));
-  const title = `GridGuard Alert (${event.severity.toUpperCase()}): ${event.event_category.replace(/_/g, " ")}`;
-  const body = `${event.device_id}: ${event.explanation}`;
+  const maxId = Math.max(...events.map((e) => e.id));
+  const prevRaw = localStorage.getItem(LAST_NOTIFIED_KEY);
+  if (prevRaw === null) {
+    // Baseline watermark on first authorized poll so historical faults do not flood the user.
+    localStorage.setItem(LAST_NOTIFIED_KEY, String(maxId));
+    return 0;
+  }
 
+  const prevId = Number(prevRaw) || 0;
+  const unseen = events
+    .filter((e) => e.id > prevId)
+    .sort((a, b) => a.id - b.id)
+    .slice(-5);
+  if (unseen.length === 0) {
+    return 0;
+  }
+
+  let sent = 0;
   if (Capacitor.isNativePlatform()) {
     try {
-      const perm = await LocalNotifications.checkPermissions();
-      if (perm.display === "granted") {
-        await LocalNotifications.schedule({
-          notifications: [
-            {
-              id: event.id % 2147483647,
-              title,
-              body,
-              schedule: { at: new Date(Date.now() + 100) },
-              extra: { eventId: event.id },
-            },
-          ],
-        });
-        return true;
-      }
+      await LocalNotifications.schedule({
+        notifications: unseen.map((event) => ({
+          id: Math.max(1, event.id % 2147483647),
+          title: `GridGuard Alert (${event.severity.toUpperCase()}): ${event.event_category.replace(/_/g, " ")}`,
+          body: `${event.device_id}: ${event.explanation}`,
+          extra: { eventId: event.id },
+        })),
+      });
+      sent = unseen.length;
     } catch {
-      return false;
+      return 0;
+    }
+  } else if (typeof Notification !== "undefined") {
+    for (const event of unseen) {
+      const title = `GridGuard Alert (${event.severity.toUpperCase()}): ${event.event_category.replace(/_/g, " ")}`;
+      const body = `${event.device_id}: ${event.explanation}`;
+      new Notification(title, { body });
+      sent += 1;
     }
   }
 
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    new Notification(title, { body });
-    return true;
+  if (sent > 0) {
+    localStorage.setItem(LAST_NOTIFIED_KEY, String(maxId));
   }
-  return false;
+  return sent;
 }

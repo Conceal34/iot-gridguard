@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
@@ -12,6 +13,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.models.database import get_db
 from backend.app.services.inference_service import get_inference_engine
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 
@@ -24,9 +26,10 @@ def health_check(
     try:
         db.execute(text("SELECT 1"))
     except Exception as exc:
+        logger.exception("Health check database probe failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Database unreachable: {exc}",
+            detail="Database unreachable.",
         ) from exc
 
     ml_status = get_inference_engine().status()
