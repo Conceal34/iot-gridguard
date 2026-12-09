@@ -1,8 +1,8 @@
 # GridGuard Project Status
 
 ## Current Phase
-- **PHASE 0–8:** Core hardware, Wi-Fi batch firmware, preprocessing, ML training/explainability, FastAPI + Alembic backend, React Web + Capacitor Android APK, Docker Compose + AWS EC2 docs, and E2E tests are implemented and verified.
-- **Live System Verified:** ESP32 (`10.44.28.206`) streaming 5-reading batches over `"Ram2"` mobile hotspot to `http://10.44.28.189:8000/api/v1/readings/batch`; `iforest-live-v1` retrained on live telemetry (`423` train / `182` test, `experimental=False`); `frontend/dist-apk/gridguard-debug.apk` built (`androidScheme: "http"` + `CapacitorHttp`).
+- **PHASE 0–8:** Core hardware, Wi-Fi batch firmware, preprocessing, ML training/explainability, FastAPI + Alembic backend, React Web + Capacitor Android APK, Docker Compose + AWS EC2 deployment, and E2E tests are implemented and verified.
+- **AWS EC2 Deployment Live (`3.25.203.129`):** Docker Compose (`postgres:16-alpine`, `FastAPI`, `React`, `Nginx`) running on `Ubuntu 26.04.1 LTS` (`t3.small`), with `REQUIRE_API_KEY=true`, `iforest-live-v1` loaded, and local `secrets.h` pointed to `http://3.25.203.129/api/v1/readings/batch`.
 
 ## Completed Tasks
 - Cleaned legacy PlatformIO files from repository.
